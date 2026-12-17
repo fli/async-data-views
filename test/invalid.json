@@ -1,0 +1,598 @@
+{
+  "setup": [
+    "import * as hooks from \"async-data-views/react\"",
+    "import * as api from \"async-data-views\"",
+    "import {summary} from \"./projection.ts\"",
+    "import {createScope,executeCommand,recoverOperation,createResourceSnapshot,defineCommand, type Scope, type ViewSnapshot,type ConfirmedTarget,type RecoveryToken,type Binding,type ResourceSnapshot,type ServerData} from \"async-data-views\"",
+    "import {useResourceView,useViewSnapshot} from \"async-data-views/react\"",
+    "import {course,lesson,moveLesson,renameCourse,createCourse,makeCourseSnapshot} from \"./course.ts\"",
+    "import {string} from \"./fixtures.ts\"",
+    "import {pages} from \"./pages.ts\"",
+    "declare const scope:Scope",
+    "declare const moveConfirmation:ConfirmedTarget<typeof moveLesson>",
+    "declare const badRetry:{recoveryToken:RecoveryToken<typeof moveLesson>;input:string}",
+    "declare const courseSnapshot:ResourceSnapshot<typeof course>",
+    "const window=useResourceView({scope,resource:pages,key:\"a\"})",
+    "declare const snapshot:ViewSnapshot<typeof course>",
+    "declare const other:ViewSnapshot<typeof lesson>",
+    "declare const receipt:RecoveryToken<typeof renameCourse>",
+    "declare const payload:ServerData<typeof lesson>",
+    "const edit={title:\"a\"}",
+    "const good=executeCommand({command:renameCourse,target:snapshot,input:edit})",
+    "const view=useResourceView({scope,resource:course,key:\"a\"})",
+    "const badBinding={maxBatchSize:1,read:async()=>[makeCourseSnapshot(\"x\",\"1\",\"x\")],readMany:async()=>[]}",
+    "const raw={key:\"a\",data:{title:\"Intro\",structure:1n}}",
+    "const mixed={command:renameCourse,target:snapshot,input:edit,operationId:\"x\"}",
+    "const hijack={title:\"edit\",courseId:\"B\"}",
+    "declare const items:ViewSnapshot<typeof pages>",
+    "declare const assetPage: api.Resource<\"asset\", {query:string,cursor:{pos:number}|null}, string, {items:number[],nextCursor:{pos:number}|null}>",
+    "declare const invalidPage: api.Resource<\"invalid\",string,string,{items:number[],nextCursor:bigint}>",
+    "declare const missingCursor: api.Resource<\"missing\",string,string,{items:number[]}>",
+    "const inlineEdit=api.defineCommand({id:\"edit\",target:\"scope\",inputSchema:api.defineSchema({parse(v){if(typeof v!==\"string\")throw TypeError();return v}}),outputSchema:string}).prepare(({input})=>input)",
+    "const inlineItem=api.defineResource({id:\"item\",keySchema:string,rawDataSchema:api.defineSchema({parse:v=>String(v)}),compareRevisions:()=>0}).decode(raw=>raw)",
+    "const inlineList=api.definePaginatedResource({id:\"list\",getPageKey:({key,cursor})=>({query:String(key),cursor}),keySchema:api.defineSchema({parse:v=>String(v)}),page:assetPage})",
+    "const inlineDerived=api.defineDerivedResource({id:\"summary\",dependencies:{course},getKeys:key=>({course:String(key)}),keySchema:api.defineSchema({parse(v){return String(v)}})}).select(({course})=>course.title)",
+    "const structural={parse(value:unknown){return String(value)}}",
+    "const clear=defineCommand({id:\"clear\",target:\"scope\",inputSchema:api.defineSchema({parse(v){if(v!==null)throw TypeError();return v}}),outputSchema:string}).prepare(({input})=>input)",
+    "const setTags=defineCommand({id:\"tags\",target:\"scope\",inputSchema:api.defineSchema({parse(v){if(!Array.isArray(v))throw TypeError();return v.map(String)}}),outputSchema:string}).prepare(({input})=>input)",
+    "const tags=[\"one\",\"two\"]",
+    "executeCommand({command:clear,target:scope,input:null})",
+    "executeCommand({command:setTags,target:scope,input:[\"one\"]})",
+    "executeCommand({command:setTags,target:scope,input:tags})",
+    "declare const nullable:api.Command<\"set\",\"scope\",string|null,string,string>",
+    "declare const note:string|null",
+    "executeCommand({command:nullable,target:scope,input:note})",
+    "declare const mixedRead:typeof course|typeof assetPage",
+    "declare const mixedWrite:typeof clear|typeof renameCourse",
+    "declare const sameRead:typeof course|typeof lesson",
+    "useResourceView({scope,resource:sameRead,key:\"A\"})",
+    "declare const sameWrite:typeof inlineEdit|api.Command<\"add\",\"scope\",string,string,string>",
+    "executeCommand({command:sameWrite,target:scope,input:\"title\"})",
+    "declare const itemHandle:api.Resource<\"item\",string,string,string>",
+    "itemHandle.bind({maxBatchSize:1,read:async()=>[]})",
+    "nullable.bind({execute:async()=>({status:\"rejected\",reason:\"no\",snapshots:[]})})",
+    "import {readForClient} from \"async-data-views/next\"",
+    "import {createElement} from \"react\"",
+    "const leafOptions={id:\"row\",keySchema:string,rawDataSchema:string,compareRevisions:()=>0} as const",
+    "const writeOptions={id:\"write\",target:course,inputSchema:string,outputSchema:string} as const",
+    "const summaryOptions={id:\"pair\",keySchema:string,dependencies:{course},getKeys:(course:string)=>({course})} as const",
+    "const pageOptions={id:\"feed\",keySchema:string,page:assetPage,getPageKey:()=>({query:\"a\",cursor:null})} as const",
+    "const leafStep=api.defineResource(leafOptions)",
+    "const derivedStep=api.defineDerivedResource(summaryOptions)",
+    "const commandStep=api.defineCommand(writeOptions)",
+    "const extraOptions={extra:true}",
+    "const wrongQuery={resource:course,scope,key:\"A\",...extraOptions}",
+    "const wrongScope={scopeKey:\"k\",bindings:[],...extraOptions}",
+    "const wrongSnapshot={resource:course,key:\"a\",revision:\"1\",rawData:{title:\"x\",structure:\"1\"},...extraOptions}",
+    "const wrongUpdate={type:\"refresh\",after:good} as const",
+    "interface Key {org:string;id:string}",
+    "interface Payload {key:Key; title:string}",
+    "interface Row {title:string;info:{level:number;key:Key}}",
+    "interface Cursor {pos:number;key:Key}",
+    "interface PageKey {query:string;cursor:Cursor|null}",
+    "interface Dependencies {course:typeof course}",
+    "interface Recursive {id:string;children:readonly Recursive[]}",
+    "type Edit={kind:\"update\";value:Row}|{kind:\"move\";key:Key}",
+    "type Send<T>=api.Command<\"send\",\"scope\",T,string,Row>",
+    "declare const nested:Send<Row>, many:Send<readonly Row[]>, tuple:Send<readonly [Key,Row]>, records:Send<Record<string,Row>>, variant:Send<Edit>",
+    "declare const key:Key, row:Row, update:Edit, tree:Recursive",
+    "declare const resource:api.Resource<\"record\",Key,Row,Row>",
+    "const extraKey={...key,extra:true}",
+    "const extraRow={...row,info:{...row.info,key:extraKey}}",
+    "const source=api.defineResource({id:\"file\",keySchema:api.defineSchema({parse:():Key=>key}),rawDataSchema:api.defineSchema({parse:():Row=>row}),compareRevisions:()=>0}).decode(data=>({label:data.title,key:data.info.key}))",
+    "const write=defineCommand({id:\"write\",target:source,inputSchema:api.defineSchema({parse:():Row=>row}),outputSchema:string}).prepare(({input,target}):Payload=>({key:target.key,title:input.title}))",
+    "write.bind({async execute({payload}){return {status:\"committed\",output:payload.key.id,snapshots:[]}}})",
+    "declare const pageResource:api.Resource<\"page\",PageKey,Row,{items:Row[],nextCursor:Cursor|null}>",
+    "api.definePaginatedResource({id:\"feed\",page:pageResource,keySchema:string,getPageKey:({key,cursor})=>({query:key,cursor})})",
+    "declare const sources:Dependencies",
+    "api.defineDerivedResource({id:\"test\",keySchema:string,dependencies:sources,getKeys:key=>({course:key})}).select(({course})=>course.title)",
+    "const recursive=api.defineResource({...leafOptions,keySchema:api.defineSchema({parse:():Recursive=>tree})}).decode(()=>tree)",
+    "readForClient({resource:recursive,key:tree,scope})",
+    "createResourceSnapshot({resource,rawData:row,revision:\"1\",key})",
+    "executeCommand({command:nested,target:scope,input:row})",
+    "executeCommand({command:many,target:scope,input:[row]})",
+    "executeCommand({command:tuple,target:scope,input:[key,row]})",
+    "executeCommand({command:records,target:scope,input:{a:row}})",
+    "executeCommand({command:variant,target:scope,input:update})",
+    "executeCommand({command:variant,target:scope,input:{kind:\"move\",key}})",
+    "declare const sharedCommand:Send<string|number>|Send<boolean|string>",
+    "executeCommand({command:sharedCommand,target:scope,input:\"x\"})",
+    "function load<R extends typeof course|typeof lesson>(resource:R){return readForClient({resource,key:\"a\",scope})}",
+    "function save<C extends Send<Row>|Send<Row|null>>(command:C){return executeCommand({command,target:scope,input:row})}",
+    "function generic<T extends api.Json>(schema:api.Schema<T>){return defineCommand({id:\"edit\",target:\"scope\",inputSchema:schema,outputSchema:string}).prepare(({input})=>input)}",
+    "declare const sharedRaw:typeof course|api.Resource<\"other\",string,string,string>",
+    "declare const alternatePage:typeof assetPage|api.Resource<\"other\",number,string,{items:string[],nextCursor:null}>",
+    "declare const sharedPage:typeof assetPage|api.Resource<\"other\",{query:string,cursor:{pos:number}|null}|null,string,{items:string[],nextCursor:null}>",
+    "api.definePaginatedResource({...pageOptions,page:sharedPage})",
+    "declare const sharedKey:typeof course|api.Resource<\"other\",number|string,string,string>",
+    "api.defineDerivedResource({...summaryOptions,dependencies:{course:sharedKey},getKeys:course=>({course})}).select(({course})=>course)",
+    "declare const broadCommand:api.Command<string,\"scope\">, broadResource:api.Resource",
+    "declare const symbolKey:unique symbol",
+    "const toggle=api.defineSchema({parse:v=>v?\"start\":\"stop\"})",
+    "const turn=defineCommand({id:\"switch\",target:\"scope\",inputSchema:toggle,outputSchema:string}).prepare(({input})=>input)",
+    "executeCommand({command:turn,target:scope,input:\"start\"})",
+    "const discriminated=api.defineSchema({parse:v=>v?{type:\"open\",id:String(v)}:{type:\"close\",reason:String(v)}})",
+    "const event=discriminated.parse(1)",
+    "if(event.type===\"open\")event.id.toUpperCase()",
+    "const split=leafStep.decode(s=>s?{kind:\"active\",value:BigInt(s)}:{kind:\"idle\",details:s})",
+    "const decoded=useViewSnapshot({view:useResourceView({scope,resource:split,key:\"a\"})}).data",
+    "if(decoded.kind===\"active\")decoded.value satisfies bigint",
+    "const mapped=derivedStep.select(({course})=>course.title?{kind:\"full\",title:course.title}:{kind:\"empty\",count:0})",
+    "const selected=useViewSnapshot({view:useResourceView({scope,resource:mapped,key:\"a\"})}).data",
+    "if(selected.kind===\"full\")selected.title.toLowerCase()",
+    "const tagged=commandStep.prepare(({input})=>input?{kind:\"text\",value:input}:{kind:\"clear\",reason:\"\"})",
+    "tagged.bind({async execute({payload}){const output=payload.kind===\"text\"?payload.value.toUpperCase():payload.reason;return {status:\"committed\",output,snapshots:[]}}})",
+    "nested.bind({async execute({payload}){return payload?{status:\"committed\",output:row,snapshots:[]}:{status:\"rejected\",reason:\"\",snapshots:[]}}})",
+    "createElement(hooks.ViewBoundary,{view:window,pending:null,failed:({view})=>view.canLoadMore?\"y\":\"n\"}).props.view.canLoadMore satisfies boolean",
+    "createElement(({title}:{title:string})=>title,{title:\"other\"})",
+    "createElement(\"input\",{disabled:true})",
+    "function schemaOf<T extends api.Json>(parse:(value:unknown)=>T):api.Schema<T>{return api.defineSchema({parse})}",
+    "function decodeAs<T extends api.Json>(fn:(value:string)=>T):api.Resource<\"row\",string,string,T>{return leafStep.decode(fn)}",
+    "function prepareAs<T extends api.Json>(fn:()=>T):api.Command<\"write\",typeof course,string,T,string>{return commandStep.prepare(fn)}",
+    "function loadGeneric<T extends api.Json>(schema:api.Schema<T>,key:api.Immutable<T>){const resource=api.defineResource({...leafOptions,keySchema:schema,rawDataSchema:schema}).decode(value=>value);createResourceSnapshot({resource,key,rawData:key,revision:\"0\"});return readForClient({resource,key,scope})}",
+    "function useRow<R extends api.Resource>(resource:R,key:api.ViewSnapshot<R>[\"key\"]):hooks.ResourceView<R>{return useResourceView({scope,resource,key})}",
+    "type RecordId=string & {readonly [symbolKey]:\"Id\"}",
+    "type Amount=number & {readonly [symbolKey]:\"Amount\"}",
+    "declare const recordId:RecordId, amount:Amount",
+    "const idSchema=api.defineSchema({parse:():RecordId=>recordId})",
+    "const branded=api.defineResource({...leafOptions,keySchema:idSchema,rawDataSchema:idSchema}).decode(id=>({id,amount}))",
+    "const brandedSnapshot=useViewSnapshot({view:useResourceView({scope,resource:branded,key:recordId})})",
+    "brandedSnapshot.key satisfies RecordId",
+    "brandedSnapshot.data.id satisfies RecordId",
+    "brandedSnapshot.data.amount satisfies Amount",
+    "readForClient({resource:course,key:recordId,scope})",
+    "branded.bind({maxBatchSize:1,async read({keys:[key]}){key satisfies RecordId;return [createResourceSnapshot({resource:branded,key,rawData:key,revision:\"1\"})]}})",
+    "const brandWrite=defineCommand({...writeOptions,target:branded,inputSchema:idSchema}).prepare(({input,target})=>({id:target.key satisfies RecordId,value:input satisfies RecordId}))",
+    "executeCommand({command:brandWrite,input:recordId,target:brandedSnapshot})",
+    "api.defineSchema({parse:v=>v?recordId:null}).parse(1) satisfies RecordId|null",
+    "declare const maybeExtraKey:Key & {other?:string}, maybeExtraRow:Row & {other?:string}",
+    "declare const maybeNested:{title:string;info:{level:number;key:Key & {other?:string}}}",
+    "declare const optional:Send<Key & {note?:string}>, simple:Send<Key>",
+    "executeCommand({command:optional,target:scope,input:key})",
+    "executeCommand({command:optional,target:scope,input:{...key,note:\"edit\"}})",
+    "declare const optionalDependency:{course?:typeof course}",
+    "api.defineSchema({parse:()=>({then:\"later\"})}).parse(null).then satisfies string",
+    "declare const jsonValue:api.Json, jsonSchema:api.Schema<api.Json>, jsonCommand:Send<api.Json>",
+    "const jsonLeaf=api.defineResource({...leafOptions,keySchema:jsonSchema,rawDataSchema:jsonSchema}).decode(v=>v)",
+    "executeCommand({command:jsonCommand,target:scope,input:jsonValue})",
+    "executeCommand({command:jsonCommand,target:scope,input:{one:[2,\"three\",null]}})",
+    "createResourceSnapshot({resource:jsonLeaf,key:jsonValue,rawData:jsonValue,revision:\"0\"})",
+    "readForClient({resource:jsonLeaf,key:jsonValue,scope})",
+    "const nestedEvent=api.defineSchema({parse:v=>({result:v?{kind:\"ok\",name:String(v)}:{kind:\"fail\",why:\"missing\"}})}).parse(0).result",
+    "if(nestedEvent.kind===\"ok\")nestedEvent.name.toUpperCase()",
+    "const outcome=leafStep.decode(v=>({data:{events:[v?{kind:\"ok\",name:v}:{kind:\"fail\",why:\"missing\"}]}}))",
+    "const first=useViewSnapshot({view:useResourceView({scope,resource:outcome,key:\"1\"})}).data.data.events[0]",
+    "if(first.kind===\"fail\")first.why satisfies \"missing\"",
+    "const derivedEvent=derivedStep.select(({course})=>({result:course.title?{kind:\"ok\",title:course.title}:{kind:\"fail\",reason:\"empty\"}}))",
+    "const outcomeData=useViewSnapshot({view:useResourceView({scope,resource:derivedEvent,key:\"1\"})}).data.result",
+    "if(outcomeData.kind===\"ok\")outcomeData.title.toUpperCase()",
+    "const sendEvent=commandStep.prepare(({input})=>({result:input?{kind:\"ok\",name:input}:{kind:\"fail\",reason:\"empty\"}}))",
+    "sendEvent.bind({async execute({payload}){if(payload.result.kind===\"ok\")payload.result.name.toUpperCase();return {status:\"committed\",output:\"ok\",snapshots:[]}}})",
+    "const withBrand=leafStep.decode(name=>({recordId,result:name?{kind:\"ok\",name}:{kind:\"fail\",why:\"empty\"}}))",
+    "const brandedResult=useViewSnapshot({view:useResourceView({resource:withBrand,key:\"1\",scope})}).data",
+    "brandedResult.recordId satisfies RecordId",
+    "if(brandedResult.result.kind===\"ok\")brandedResult.result.name.toUpperCase()",
+    "api.definePaginatedResource({id:\"feed\",page:sharedPage,keySchema:string,getPageKey:({key,cursor})=>({query:key,cursor})})",
+    "api.definePaginatedResource({id:\"feed\",getPageKey:({key,cursor})=>({query:key,cursor}),keySchema:string,page:sharedPage})",
+    "api.defineDerivedResource({id:\"page\",getKeys:query=>({page:{query,cursor:null}}),keySchema:string,dependencies:{page:sharedPage}}).select(({page})=>page.items)",
+    "executeCommand({command:broadCommand,target:scope,input:\"known\"})",
+    "declare const eitherResource:typeof course|typeof lesson",
+    "declare const eitherTarget:typeof course|\"scope\"",
+    "const dynamicCommand=defineCommand({...writeOptions,target:eitherResource}).prepare(({input})=>({value:input}))",
+    "const dynamicScope=defineCommand({...writeOptions,target:eitherTarget}).prepare(({input})=>({value:input}))",
+    "dynamicCommand.bind({async execute({payload}){return {status:\"committed\",output:payload.value,snapshots:[]}}})",
+    "function writeTo<R extends api.Resource>(target:R){return defineCommand({...writeOptions,target}).prepare(({input})=>({value:input}))}",
+    "function runWrite<R extends api.Resource>(resource:R,target:ViewSnapshot<R>){return executeCommand({command:writeTo(resource),target,input:\"ok\"})}",
+    "executeCommand({command:writeTo(course),target:snapshot,input:\"ok\"})"
+  ],
+  "errors": {
+    "api.defineResource({id:\"bad\",keySchema:string,rawDataSchema:string,compareRevisions:()=>0}).decode(async value=>value)": [
+      2322
+    ],
+    "useViewSnapshot({view:{...view}})": [2322],
+    "useViewSnapshot({view:{...window,canLoadMore:true}})": [2322],
+    "course(\"id\")": [2349],
+    "renameCourse(snapshot,edit)": [2349],
+    "executeCommand(renameCourse,snapshot,edit)": [2554],
+    "scope.execute({command:renameCourse,target:snapshot,input:edit})": [2339],
+    "scope.recover(receipt)": [2339],
+    "executeCommand({command:renameCourse,target:\"id\",input:edit})": [2322],
+    "executeCommand({command:renameCourse,target:scope,input:edit})": [2322],
+    "executeCommand({command:renameCourse,target:other,input:edit})": [2322],
+    "executeCommand({command:renameCourse,target:raw,input:edit})": [2322],
+    "executeCommand({command:renameCourse,target:{...snapshot,key:\"B\"},input:edit})": [
+      2322
+    ],
+    "executeCommand({command:renameCourse,target:view,input:edit})": [2322],
+    "executeCommand({command:createCourse,target:snapshot,input:edit})": [2322],
+    "executeCommand({command:renameCourse,target:snapshot,input:{title:\"edit\",courseId:\"B\"}})": [
+      2322
+    ],
+    "executeCommand({command:renameCourse,target:snapshot,input:hijack})": [
+      2322
+    ],
+    "executeCommand(mixed)": [2345],
+    "executeCommand({command:renameCourse,target:snapshot,input:edit,operationId:\"x\"})": [
+      2322
+    ],
+    "good.result": [2339],
+    "good.retry()": [2339],
+    "recoverOperation({recoveryToken:good})": [2322],
+    "recoverOperation({recoveryToken:receipt,input:edit})": [2322],
+    "recoverOperation({recoveryToken:\"123\"})": [2322],
+    "receipt.retry()": [2339],
+    "view.refresh()": [2339],
+    "view.selected": [2339],
+    "view.loadMore()": [2339],
+    "view.update({type:\"load-more\"})": [2322],
+    "view.update({type:\"wait-for-data\",after:Promise.resolve()})": [2322],
+    "useViewSnapshot(view)": [2345, 2741],
+    "useResourceView(scope,course,\"a\")": [2554],
+    "useResourceView({scope,resource:course,key:\"id\",serverData:payload})": [
+      2322
+    ],
+    "useResourceView({scope,resource:course,key:1})": [2322],
+    "course.bind(async()=>raw)": [2345],
+    "course.bind(badBinding)": [2345],
+    "course.bind({maxBatchSize:1,read:async()=>[createResourceSnapshot({resource:lesson,key:\"a\",revision:\"1\",rawData:{title:\"x\",structure:\"1\"}})]})": [
+      2322
+    ],
+    "course.bind({maxBatchSize:1,read:async()=>[raw]})": [2322],
+    "course.bind({maxBatchSize:1,read:async()=>[makeCourseSnapshot(\"x\",\"1\",\"x\")],execute:async()=>{}})": [
+      2322
+    ],
+    "renameCourse.bind({execute:async()=>({status:\"committed\",output:1,snapshots:[]})})": [
+      2322
+    ],
+    "const fake:Binding={status:\"command\",definition:renameCourse}": [2353],
+    "const item:ResourceSnapshot={resource:course,key:\"a\",revision:\"1\",rawData:{title:\"a\",structure:\"1\"}}": [
+      2353
+    ],
+    "createScope({scopeKey:\"viewer\",bindings:[badBinding]})": [2322],
+    "createResourceSnapshot({resource:course,key:\"a\",revision:\"1\",rawData:{title:\"x\",structure:1n}})": [
+      2322
+    ],
+    "createResourceSnapshot({resource:course,key:1,revision:\"1\",rawData:{title:\"x\",structure:\"0\"}})": [
+      2322
+    ],
+    "defineCommand({id:\"oops\",target:course,inputSchema:string,outputSchema:string}).prepare(()=>({big:2n}))": [
+      2322
+    ],
+    "executeCommand({command:renameCourse,target:moveConfirmation,input:edit})": [
+      2322
+    ],
+    "executeCommand({command:renameCourse,target:courseSnapshot,input:edit})": [
+      2322
+    ],
+    "executeCommand({command:renameCourse,target:{...snapshot},input:edit})": [
+      2322
+    ],
+    "recoverOperation({recoveryToken:{...receipt}})": [2322],
+    "recoverOperation(badRetry)": [2345],
+    "window.update({type:\"load-more\"})": [2322],
+    "window.update({type:\"load-more\",continuation:{}})": [2322],
+    "window.next": [2339],
+    "window.loadMore()": [2339],
+    "window.update({type:\"refresh\",input:\"hijack\"})": [2322],
+    "executeCommand({command:renameCourse,target:useViewSnapshot({view:window}),input:edit})": [
+      2322
+    ],
+    "course.bind({maxBatchSize:1,read:async()=>[makeCourseSnapshot(\"x\",\"1\",\"x\")],load:async()=>null})": [
+      2322
+    ],
+    "course.bind({read:async()=>[makeCourseSnapshot(\"x\",\"1\",\"x\")]})": [
+      2345
+    ],
+    "lesson.bind({maxBatchSize:1,read:async()=>[makeCourseSnapshot(\"x\",\"1\",\"x\")]})": [
+      2322
+    ],
+    "useResourceView({scope,resource:course,key:\"abc\",observation:payload})": [
+      2322
+    ],
+    "api.bind(course,{read:async()=>[]})": [2339],
+    "api.observe(scope,course,()=>{})": [2339],
+    "api.defineDerivedResource({id:\"a\",keySchema:string,dependencies:{},getKeys:()=>({})}).select(()=>\"constant\")": [
+      2322
+    ],
+    "api.defineDerivedResource({id:\"a\",keySchema:string,dependencies:{course},getKeys:()=>({course:1})}).select(({course})=>course.title)": [
+      2322
+    ],
+    "api.defineDerivedResource({id:\"a\",keySchema:string,dependencies:{course},getKeys:id=>({course:id})}).select(async({course})=>course.title)": [
+      2322
+    ],
+    "api.defineDerivedResource({id:\"a\",keySchema:string,dependencies:{course},getKeys:()=>({})}).select(()=>\"x\")": [
+      2322
+    ],
+    "summary.bind({read:async()=>[]})": [2339],
+    "executeCommand({command:renameCourse,target:useViewSnapshot({view:useResourceView({scope,resource:summary,key:\"a\"})}),input:edit})": [
+      2322
+    ],
+    "api.defineCommand({id:\"change\",target:summary,inputSchema:string,outputSchema:string}).prepare(({input})=>input)": [
+      2322
+    ],
+    "snapshot.data.title=\"changed\"": [2540],
+    "snapshot.key=\"different\"": [2540],
+    "course.bind({maxBatchSize:1,read:async()=>[],readMany:async()=>[]})": [
+      2322
+    ],
+    "renameCourse.bind({execute:async()=>({status:\"committed\",output:\"done\",snapshots:[]}),read:async()=>[]})": [
+      2322
+    ],
+    "executeCommand({command:renameCourse,target:snapshot,input:edit,scope})": [
+      2322
+    ],
+    "recoverOperation({recoveryToken:receipt,operationId:\"override\"})": [
+      2322
+    ],
+    "executeCommand({command:renameCourse,target:snapshot,input:edit,revision:\"wrong\"})": [
+      2322
+    ],
+    "api.resource({})": [2339],
+    "api.command({})": [2339],
+    "api.derive({})": [2339],
+    "api.forwardWindow({})": [2339],
+    "api.observation({})": [2339],
+    "api.execute({command:renameCourse,target:snapshot,input:edit})": [2339],
+    "api.recover({recovery:receipt})": [2339],
+    "hooks.useSelection({view})": [2339],
+    "hooks.useView({scope,resource:course,key:\"a\"})": [2339],
+    "view.activity": [2339],
+    "view.previous": [2339],
+    "window.canExtend": [2339],
+    "window.update({type:\"extend\"})": [2322],
+    "view.update({type:\"reconcile\",after:good})": [2322],
+    "snapshot.input": [2339],
+    "snapshot.value": [2339],
+    "useResourceView({scope,resource:course,input:\"a\"})": [2322],
+    "course.bind({limit:1,read:async()=>[]})": [2353],
+    "createResourceSnapshot({resource:course,key:\"a\",revision:\"1\",data:{title:\"a\",structure:\"1\"}})": [
+      2322
+    ],
+    "recoverOperation({token:receipt})": [2353],
+    "items.data.items[0]=\"bad\"": [2542],
+    "scope.execute(snapshot)": [2339],
+    "window.update({type:\"load-more\", continuation:3})": [2322],
+    "course.bind({maxBatchSize:1,read:async()=>\"invalid\"})": [2322],
+    "api.definePaginatedResource({getPageKey:({key,cursor})=>({query:key,cursor:cursor?.pos}),page:assetPage,id:\"list\",keySchema:string})": [
+      2322
+    ],
+    "api.definePaginatedResource({getPageKey:({key,cursor})=>({query:key,cursor:{pos:cursor.pos}}),page:assetPage,id:\"list\",keySchema:string})": [
+      18047
+    ],
+    "api.definePaginatedResource({getPageKey:({key,cursor})=>{if(cursor) cursor.pos=9; return {query:key,cursor}},page:assetPage,id:\"list\",keySchema:string})": [
+      2540
+    ],
+    "api.definePaginatedResource({page:invalidPage,id:\"list\",keySchema:string,getPageKey:()=>\"k\"})": [
+      2322
+    ],
+    "api.definePaginatedResource({page:missingCursor,id:\"list\",keySchema:string,getPageKey:()=>\"k\"})": [
+      2322
+    ],
+    "api.definePaginatedResource({page:assetPage,id:\"list\",keySchema:string,getPageKey:({key,cursor})=>({query:key,cursor}),getNextCursor:()=>null})": [
+      2322
+    ],
+    "api.definePaginatedResource({page:assetPage,id:\"list\",keySchema:string,getPageKey:({key,cursor})=>({query:key,cursor}),getItems:()=>[]})": [
+      2322
+    ],
+    "executeCommand({command:inlineEdit,target:scope,input:123})": [2322],
+    "createResourceSnapshot({resource:inlineItem,key:\"x\",revision:\"1\",rawData:123})": [
+      2322
+    ],
+    "useResourceView({scope,resource:inlineList,key:123})": [2322],
+    "useResourceView({scope,resource:inlineDerived,key:123})": [2322],
+    "api.defineSchema({parse:(x:string)=>x})": [2322],
+    "api.defineSchema({parse:123})": [2322],
+    "api.defineResource({id:\"x\",keySchema:structural,rawDataSchema:string,compareRevisions:()=>0}).decode(String)": [
+      2322
+    ],
+    "api.defineResource({id:\"x\",keySchema:string,rawDataSchema:{parse:String},compareRevisions:()=>0}).decode(String)": [
+      2322
+    ],
+    "api.defineDerivedResource({id:\"x\",keySchema:{...string},dependencies:{course},getKeys:()=>({course:\"a\"})}).select(()=>0)": [
+      2322
+    ],
+    "api.definePaginatedResource({id:\"x\",keySchema:structural,page:assetPage,getPageKey:()=>({query:\"a\",cursor:null})})": [
+      2322
+    ],
+    "api.defineCommand({id:\"x\",target:\"scope\",inputSchema:{parse:String},outputSchema:string}).prepare(()=>0)": [
+      2322
+    ],
+    "api.defineCommand({id:\"x\",target:\"scope\",inputSchema:string,outputSchema:structural}).prepare(()=>0)": [
+      2322
+    ],
+    "api.defineCommand({id:\"x\",target:\"scope\",inputSchema:api.defineSchema({parse:v=>({n:BigInt(String(v))})}),outputSchema:string}).prepare(()=>0)": [
+      2322
+    ],
+    "api.defineResource({id:\"x\",keySchema:string,rawDataSchema:string,compareRevisions:()=>0}).decode((raw:number)=>raw)": [
+      2345
+    ],
+    "api.defineSchema({})": [2345, 2741],
+    "api.defineSchema({parse:value=>value.toUpperCase()})": [18046],
+    "executeCommand({command:setTags,target:scope,input:[1]})": [2322],
+    "executeCommand({command:clear,target:scope,input:\"x\"})": [2322],
+    "executeCommand({command:mixedWrite,target:scope,input:edit})": [2322],
+    "useResourceView({scope,resource:mixedRead,key:\"A\"})": [2322],
+    "api.defineResource({...leafOptions,decode:String})": [2322],
+    "api.defineDerivedResource({...summaryOptions,select:String})": [2322],
+    "defineCommand({...writeOptions,prepare:String})": [2322],
+    "api.defineResource({...leafOptions,...extraOptions})": [2345],
+    "api.defineDerivedResource({...summaryOptions,...extraOptions})": [2345],
+    "api.definePaginatedResource({...pageOptions,...extraOptions})": [2345],
+    "defineCommand({...writeOptions,...extraOptions})": [2345],
+    "leafStep.bind({read:async()=>[],maxBatchSize:1})": [2339],
+    "derivedStep.bind({})": [2339],
+    "commandStep.bind({})": [2339],
+    "createScope({scopeKey:\"s\",bindings:[leafStep]})": [2322],
+    "useResourceView({scope,key:\"x\",resource:derivedStep})": [2322],
+    "createResourceSnapshot({resource:leafStep,key:\"a\",rawData:\"x\",revision:\"1\"})": [
+      2322
+    ],
+    "executeCommand({command:commandStep,target:snapshot,input:\"hi\"})": [
+      2322
+    ],
+    "defineCommand({...writeOptions,target:leafStep})": [2322],
+    "leafStep.decode()": [2554],
+    "derivedStep.select()": [2554],
+    "commandStep.prepare()": [2554],
+    "leafStep.decode(s=>new Date(s))": [2322],
+    "leafStep.decode(s=>({nested:[{fn:()=>s}]}))": [2322],
+    "derivedStep.select(({course})=>new Map([[course.title,course]]))": [2322],
+    "derivedStep.select(()=>({item:Promise.resolve(1)}))": [2322],
+    "api.defineSchema({async parse(v){return String(v)}})": [2322],
+    "api.defineSchema({parse(value:string){return value}})": [2322],
+    "api.defineResource({...leafOptions,keySchema:api.defineSchema({parse:()=>new Date})})": [
+      2322
+    ],
+    "api.defineResource({...leafOptions,rawDataSchema:api.defineSchema({parse:()=>({deep:[1n]})})})": [
+      2322
+    ],
+    "commandStep.prepare(()=>({key:[{value:undefined}]}))": [2322],
+    "commandStep.prepare(()=>({[symbolKey]:true}))": [2322],
+    "commandStep.prepare(async ({input})=>input)": [2322],
+    "commandStep.prepare(()=>():number=>1)": [2322],
+    "readForClient(wrongQuery)": [2345],
+    "useResourceView(wrongQuery)": [2345],
+    "useViewSnapshot({view,...extraOptions})": [2345],
+    "createScope(wrongScope)": [2345],
+    "createResourceSnapshot(wrongSnapshot)": [2345],
+    "view.update(wrongUpdate)": [2345],
+    "window.update(wrongUpdate)": [2345],
+    "view.update({type:\"wait-for-data\",after:good,...extraOptions})": [2345],
+    "useResourceView({resource,scope,key:extraKey})": [2322],
+    "readForClient({resource,scope,key:extraKey})": [2322],
+    "createResourceSnapshot({resource,key:extraKey,rawData:row,revision:\"1\"})": [
+      2322
+    ],
+    "createResourceSnapshot({resource,key,rawData:extraRow,revision:\"1\"})": [
+      2322
+    ],
+    "executeCommand({command:nested,target:scope,input:extraRow})": [2322],
+    "executeCommand({command:many,target:scope,input:[row,extraRow]})": [2322],
+    "executeCommand({command:tuple,target:scope,input:[extraKey,row]})": [2322],
+    "executeCommand({command:tuple,target:scope,input:[key,extraRow]})": [2322],
+    "executeCommand({command:records,target:scope,input:{a:row,b:extraRow}})": [
+      2322
+    ],
+    "executeCommand({command:variant,target:scope,input:{kind:\"move\",key,value:row}})": [
+      2322
+    ],
+    "executeCommand({command:variant,target:scope,input:{kind:\"update\",value:extraRow}})": [
+      2322
+    ],
+    "executeCommand({command:turn,target:scope,input:\"pause\"})": [2322],
+    "executeCommand({command:sharedCommand,target:scope,input:5})": [2322],
+    "executeCommand({command:broadCommand,target:scope,input:new Date})": [
+      2322
+    ],
+    "readForClient({resource:broadResource,scope,key:[2n]})": [2322],
+    "readForClient({resource:mixedRead,scope,key:\"a\"})": [2322],
+    "createResourceSnapshot({resource:sharedRaw,key:\"a\",rawData:\"x\",revision:\"1\"})": [
+      2322
+    ],
+    "useResourceView({scope,key:\"a\",resource:sameRead,serverData:payload})": [
+      2322
+    ],
+    "api.defineDerivedResource({...summaryOptions,dependencies:{course:mixedRead}})": [
+      2322
+    ],
+    "api.defineDerivedResource({...summaryOptions,getKeys:course=>({course,other:course})})": [
+      2322
+    ],
+    "api.defineDerivedResource({...summaryOptions,dependencies:{resource},getKeys:()=>({resource:extraKey})})": [
+      2322
+    ],
+    "api.definePaginatedResource({...pageOptions,page:alternatePage})": [2322],
+    "api.definePaginatedResource({...pageOptions,getPageKey:({key,cursor})=>({query:key,cursor,other:1})})": [
+      2322
+    ],
+    "api.definePaginatedResource({...pageOptions,getPageKey:({key})=>({query:key,cursor:{pos:1,other:1}})})": [
+      2322
+    ],
+    "nested.bind({async execute(){return {status:\"rejected\",reason:1,output:row,snapshots:[]}}})": [
+      2322
+    ],
+    "nested.bind({execute:async()=>({status:\"committed\",reason:1,output:row,snapshots:[]})})": [
+      2322
+    ],
+    "nested.bind({execute:async()=>({status:\"committed\",output:extraRow,snapshots:[]})})": [
+      2322
+    ],
+    "nested.bind({execute:async()=>({status:\"unknown\",reason:1,snapshots:[],extra:1})})": [
+      2322
+    ],
+    "nested.bind({execute:async()=>({status:\"committed\",output:row,snapshots:[]}),recover:async()=>({status:\"unknown\",output:row,reason:1,snapshots:[]})})": [
+      2322
+    ],
+    "createElement(hooks.ViewBoundary,{view,pending:null,failed:({view})=>view.canLoadMore?\"y\":\"n\"})": [
+      2339
+    ],
+    "createElement(hooks.ViewBoundary,{view,pending:null,failed:({view}:{view:hooks.ResourceView<typeof pages>})=>null})": [
+      2769
+    ],
+    "createElement(({title}:{title:string})=>title,{view,pending:null,failed:()=>null})": [
+      2769
+    ],
+    "readForClient({resource:branded,key:\"id\",scope})": [2322],
+    "executeCommand({command:brandWrite,input:\"id\",target:brandedSnapshot})": [
+      2322
+    ],
+    "readForClient({resource,scope,key:maybeExtraKey})": [2322],
+    "createResourceSnapshot({resource,key,rawData:maybeExtraRow,revision:\"1\"})": [
+      2322
+    ],
+    "executeCommand({command:simple,target:scope,input:maybeExtraKey})": [2322],
+    "executeCommand({command:nested,target:scope,input:maybeNested})": [2322],
+    "executeCommand({command:many,target:scope,input:[maybeExtraRow]})": [2322],
+    "api.defineDerivedResource({...summaryOptions,dependencies:[course],getKeys:key=>[key]})": [
+      2322
+    ],
+    "api.defineDerivedResource({...summaryOptions,dependencies:[] as const,getKeys:()=>[] as const})": [
+      2322
+    ],
+    "api.defineDerivedResource({...summaryOptions,dependencies:{course,[symbolKey]:lesson}})": [
+      2322, 2418
+    ],
+    "api.defineDerivedResource({...summaryOptions,dependencies:optionalDependency})": [
+      2322
+    ],
+    "api.defineSchema({parse:v=>v?String(v):Promise.resolve(\"\")})": [2322],
+    "api.defineSchema({parse:()=>({then(resolve:(v:string)=>void){resolve(\"bad\")}})})": [
+      2322
+    ],
+    "if(nestedEvent.kind===\"ok\")nestedEvent.why": [2339],
+    "if(first.kind===\"fail\")first.name": [2339],
+    "if(outcomeData.kind===\"ok\")outcomeData.reason": [2339],
+    "if(brandedResult.result.kind===\"fail\")brandedResult.result.name": [2339],
+    "api.definePaginatedResource({...pageOptions,page:sharedPage,getPageKey:()=>null})": [
+      2322
+    ],
+    "api.definePaginatedResource({...pageOptions,page:sharedPage,getPageKey:({key})=>key?null:{query:key,cursor:null}})": [
+      2322
+    ],
+    "api.definePaginatedResource({...pageOptions,page:alternatePage,getPageKey:()=>1})": [
+      2322
+    ],
+    "api.definePaginatedResource({...pageOptions,getPageKey:({key})=>({query:key})})": [
+      2322
+    ],
+    "api.defineDerivedResource({id:\"feed\",dependencies:{page:sharedPage},keySchema:string,getKeys:query=>({page:query?null:{query,cursor:null}})})": [
+      2322
+    ],
+    "api.defineDerivedResource({id:\"feed\",dependencies:{page:alternatePage},keySchema:string,getKeys:query=>({page:{query,cursor:null}})})": [
+      2322
+    ],
+    "executeCommand({command:dynamicCommand,target:snapshot,input:\"ok\"})": [
+      2322
+    ],
+    "executeCommand({command:dynamicCommand,target:other,input:\"ok\"})": [
+      2322
+    ],
+    "executeCommand({command:dynamicScope,target:snapshot,input:\"ok\"})": [
+      2322
+    ],
+    "executeCommand({command:dynamicScope,target:scope,input:\"ok\"})": [2322],
+    "executeCommand({command:writeTo(course),target:other,input:\"ok\"})": [
+      2322
+    ]
+  }
+}

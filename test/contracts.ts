@@ -1,72 +1,157 @@
 import {
-  resource,
-  command,
-  bind,
+  defineSchema,
+  createResourceSnapshot,
   createScope,
-  forwardWindow,
-  type Parser,
-} from "../src/index.js";
-import { useView } from "../src/react.js";
+  defineCommand,
+  definePaginatedResource,
+  defineResource,
+  defineDerivedResource,
+  type Scope,
+  executeCommand,
+  type CommandOperation,
+} from "async-data-views";
+import { useResourceView, useViewSnapshot } from "async-data-views/react";
+import { compare, number, record, string } from "./fixtures.ts";
 
-const number: Parser<number> = {
-  parse(value) {
-    if (typeof value !== "number") {
-      throw new TypeError();
-    }
-    return value;
-  },
-};
-const leaf = resource({ id: "number", input: number, output: number });
-const write = command({
-  id: "set",
-  input: number,
-  output: number,
-  affects: (n) => [leaf(n)],
-});
-const bindings = [
-  bind(leaf, async (n) => n + 1),
-  bind(write, {
-    async execute(n) {
-      return { kind: "committed", value: n };
-    },
-  }),
-];
-const scope = createScope({ authority: "viewer", bindings });
-const pages = forwardWindow({
+const leaf = defineResource({
+  id: "number",
+  keySchema: number,
+  rawDataSchema: number,
+  compareRevisions: compare,
+}).decode((value) => value);
+const numericPage = defineResource({
+  id: "numeric.page",
+  keySchema: number,
+  rawDataSchema: number,
+  compareRevisions: compare,
+}).decode((value) => ({ items: [value], nextCursor: value + 1 }));
+const pages = definePaginatedResource({
   id: "pages",
-  input: number,
-  page: (query, cursor: number | null) => leaf(cursor ?? query),
-  items: (n) => [n],
-  next: (n) => n + 1,
+  keySchema: number,
+  getPageKey: ({ key, cursor }) => cursor ?? key,
+  page: numericPage,
+});
+const write = defineCommand({
+  id: "set",
+  target: leaf,
+  inputSchema: number,
+  outputSchema: number,
+}).prepare(({ target, input }) => ({ id: target.key, value: input }));
+const scope = createScope({
+  scopeKey: "viewer",
+  bindings: [
+    leaf.bind({
+      maxBatchSize: 1,
+      async read({ keys: [key] }) {
+        return [
+          createResourceSnapshot({
+            resource: leaf,
+            key,
+            revision: "1",
+            rawData: key + 1,
+          }),
+        ];
+      },
+    }),
+    numericPage.bind({
+      maxBatchSize: 1,
+      async read({ keys: [key] }) {
+        return [
+          createResourceSnapshot({
+            resource: numericPage,
+            key,
+            revision: "1",
+            rawData: key,
+          }),
+        ];
+      },
+    }),
+    write.bind({
+      async execute({ payload }) {
+        return { status: "committed", output: payload.value, snapshots: [] };
+      },
+    }),
+  ],
 });
 
 export function useNumericViews() {
-  const view = useView(scope, leaf(1));
-  const window = useView(scope, pages(1));
-  if (window.next) {
-    void window.update({ type: "extend", continuation: window.next });
-    // @ts-expect-error scalar resources have no pagination
-    void view.update({ type: "extend", continuation: window.next });
-  }
-  // @ts-expect-error raw cursors cannot authorize a view extension
-  void window.update({ type: "extend", continuation: 3 });
-  // @ts-expect-error reads cannot be executed as commands
-  scope.execute(leaf(2));
-  // @ts-expect-error resources take the parser's input type
-  leaf("1");
-  // @ts-expect-error the binding result must match the declaration
-  bind(leaf, async () => "different");
-  return view.selected.promise satisfies Promise<number>;
+  const view = useResourceView({ scope, resource: leaf, key: 1 });
+  const list = useResourceView({ scope, resource: pages, key: 0 });
+  const snapshot = useViewSnapshot({ view });
+  const page = useViewSnapshot({ view: list });
+  return {
+    value: snapshot.data satisfies number,
+    items: page.data.items satisfies readonly number[],
+    save: (value: number) =>
+      executeCommand({
+        command: write,
+        target: snapshot,
+        input: value,
+      }) satisfies CommandOperation<typeof write>,
+    more: list.canLoadMore ? () => list.update({ type: "load-more" }) : null,
+  };
 }
 
-export async function selectedWindowType(
-  view: ReturnType<typeof useNumericWindow>,
-) {
-  const selected = await view.selected.promise;
-  // @ts-expect-error the owner selected an immutable resource snapshot
-  selected.items[0] = 1;
-  return selected.items;
-}
-function useNumericWindow() {
-  return useView(scope, pages(0));
+const tags = defineSchema({
+  parse(input: unknown) {
+    const values = record(input)["tags"];
+    if (!Array.isArray(values)) {
+      throw new TypeError("Expected tags");
+    }
+    return { tags: values.map((value: unknown) => string.parse(value)) };
+  },
+});
+const library = defineResource({
+  id: "tags",
+  keySchema: tags,
+  rawDataSchema: tags,
+  compareRevisions: compare,
+}).decode((value) => value);
+const allTags = defineDerivedResource({
+  id: "all-tags",
+  keySchema: tags,
+  dependencies: { library },
+  getKeys: (key) => ({ library: key }),
+}).select(({ library: value }) => value.tags);
+const replaceTags = defineCommand({
+  id: "tags.replace",
+  target: library,
+  inputSchema: tags,
+  outputSchema: number,
+}).prepare(({ input, target }) => ({
+  tags: input.tags,
+  revision: target.revision,
+}));
+export const tagBinding = library.bind({
+  maxBatchSize: 50,
+  async read({ keys }) {
+    return keys.map((key) =>
+      createResourceSnapshot({
+        resource: library,
+        key,
+        revision: "1",
+        rawData: key,
+      }),
+    );
+  },
+});
+export function useTags(owner: Scope) {
+  const view = useResourceView({
+    scope: owner,
+    resource: library,
+    key: { tags: ["A"] },
+  });
+  const snapshot = useViewSnapshot({ view });
+  const list = useResourceView({
+    scope: owner,
+    resource: allTags,
+    key: snapshot.key,
+  });
+  const input = useViewSnapshot({ view: list }).data;
+  return () =>
+    executeCommand({
+      command: replaceTags,
+      target: snapshot,
+      input: { tags: input },
+    });
 }

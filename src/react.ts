@@ -2,122 +2,200 @@
 import {
   Component,
   Suspense,
-  createElement,
+  createElement as createReactElement,
   startTransition,
+  use,
   useLayoutEffect,
   useMemo,
   useState,
+  useSyncExternalStore,
   type ReactNode,
   type ComponentType,
 } from "react";
-import type { ResourceRef, Transfer } from "./model.js";
-import { internals, type Scope } from "./scope.js";
-import type { WindowRef } from "./pagination.js";
+import type * as React from "react";
+import type {
+  Exact,
+  ExactQuery,
+  Query,
+  Readable,
+  ServerData,
+  ViewSnapshot,
+} from "./contracts.js";
+import { exact, lookup, type Read } from "./model.js";
+import { attachTarget } from "./operations.js";
+import { refOf } from "./resources.js";
+import { runtimeOf } from "./scope.js";
+import type { Transfer } from "./transfer.js";
 import {
   ViewOwner,
-  type View,
+  queryKey,
+  type ResourceView,
   type ViewState,
   type ViewUpdate,
-  type WindowView,
+  type ViewUpdateResult,
 } from "./view.js";
 export type {
-  View,
-  ViewUpdate,
-  WindowView,
-  Continuation,
-  Publication,
-  ViewActivity,
+  ResourceView,
+  ViewUpdateState,
+  ViewUpdateResult,
 } from "./view.js";
 
-interface Options {
-  readonly observation?: Transfer | undefined;
-}
+const subscribeToHydration = () => () => {};
+const onClient = () => false;
+const onServer = () => true;
+const views = new WeakMap<
+  object,
+  { readonly owner: ViewOwner; readonly read: Read }
+>();
 
-export function useView<T>(
-  scope: Scope,
-  ref: WindowRef<T>,
-  options?: Options,
-): WindowView<T>;
-export function useView<T>(
-  scope: Scope,
-  ref: ResourceRef<T>,
-  options?: Options,
-): View<T>;
-export function useView<T>(
-  scope: Scope,
-  ref: ResourceRef<T>,
-  options: Options = {},
-): View<T> {
-  const runtime = scope[internals];
-  const owner = useMemo(() => new ViewOwner<T>(runtime), [runtime]);
-  const [stored, setStored] = useState<ViewState<T> | null>(null);
+type ViewOptions<R extends Readable> = Query<R> & {
+  readonly serverData?: ServerData<NoInfer<R>>;
+};
+export function useResourceView<
+  R extends Readable,
+  const A extends ViewOptions<R>,
+>(options: ExactQuery<R, A, ViewOptions<R>>): ResourceView<R> {
+  exact(options, ["scope", "resource", "key", "serverData"]);
+  const { scope, resource, key, serverData }: ViewOptions<R> = options;
+  const runtime = runtimeOf(scope);
+  const owner = useMemo(
+    () => new ViewOwner(runtime, resource),
+    [runtime, resource],
+  );
+  const ref = refOf(owner.resource, key);
+  const [stored, setStored] = useState<ViewState | null>(null);
   const state = stored?.owner === owner ? stored : null;
   runtime.signal.throwIfAborted();
-  if (options.observation?.root === ref.key) {
-    runtime.hydrate(ref, options.observation);
+  const hydrating = useSyncExternalStore(
+    subscribeToHydration,
+    onClient,
+    onServer,
+  );
+  const transfer = serverData as unknown as Transfer | undefined;
+  const matching = transfer?.root === ref.cacheKey ? transfer : undefined;
+  const requestedKey = queryKey(ref);
+  const paginated = ref.pagination !== undefined;
+  const read =
+    state?.read ??
+    (matching
+      ? runtime.preview(ref, matching, hydrating)
+      : runtime.prepare(ref, true));
+  const matchesRequestedKey = requestedKey === queryKey(read.ref);
+  if (!matchesRequestedKey && !matching) {
+    runtime.prepare(ref, true);
   }
-  const initial = runtime.prepare(ref);
-  const selected = state?.selected ?? initial;
   useLayoutEffect(
     () =>
-      owner.mount((snapshot, transition) => {
-        const publish = () => {
-          setStored((previous) => {
-            if (previous?.owner !== owner) {
-              return snapshot;
-            }
-            if (previous.sequence > snapshot.sequence) {
-              return previous;
-            }
-            if (!transition && previous.selected !== snapshot.selected) {
-              return { ...snapshot, selected: previous.selected, next: null };
-            }
-            return snapshot;
-          });
-        };
+      owner.mount((updated, transition) => {
         if (transition) {
-          startTransition(publish);
+          startTransition(() => {
+            setStored(updated);
+          });
         } else {
-          publish();
+          setStored(updated);
         }
       }),
     [owner],
   );
   useLayoutEffect(() => {
-    owner.request(ref, initial);
+    if (matching) {
+      runtime.hydrate(ref, matching);
+    }
+    owner.commit(ref, read);
   });
-  const view = {
-    requested: ref,
-    selected,
-    activity: state?.activity ?? { kind: "idle" as const },
-    next: state?.next ?? null,
-    update: (intent: ViewUpdate) => owner.update(ref, selected, intent),
-  };
-  return view;
+  return useMemo(() => {
+    const next = matchesRequestedKey ? (state?.next ?? null) : null;
+    const view = Object.freeze({
+      updateState: Object.freeze(
+        state?.updateState ?? { status: "idle" as const },
+      ),
+      matchesRequestedKey,
+      ...(paginated ? { canLoadMore: next !== null } : {}),
+      update(intent: ViewUpdate): Promise<ViewUpdateResult> {
+        exact(
+          intent,
+          intent.type === "wait-for-data" ? ["type", "after"] : ["type"],
+        );
+        if (!["refresh", "wait-for-data", "load-more"].includes(intent.type)) {
+          throw new TypeError("Unknown view update");
+        }
+        return owner.update(requestedKey, read, next, intent);
+      },
+    }) as unknown as ResourceView<R>;
+    views.set(view, { owner, read });
+    return view;
+  }, [owner, requestedKey, read, matchesRequestedKey, paginated, state]);
 }
 
-interface BoundaryProps {
-  readonly view: View<unknown>;
+export function useViewSnapshot<R extends Readable, A extends object = object>(
+  options: Exact<
+    A,
+    {
+      readonly view: ResourceView<R>;
+    }
+  >,
+): ViewSnapshot<R> {
+  exact(options, ["view"]);
+  const { owner, read } = lookup(views, options.view);
+  const { data, revision } = use(read.promise);
+  const snapshot = useMemo(
+    () =>
+      Object.freeze({ key: read.ref.key, data }) as unknown as ViewSnapshot<R>,
+    [read, data],
+  );
+  useLayoutEffect(
+    () =>
+      revision === undefined
+        ? undefined
+        : attachTarget(snapshot, {
+            runtime: owner.runtime,
+            ref: read.ref,
+            revision,
+            data,
+            isCurrent: () => owner.isCommitted(read),
+          }),
+    [owner, read, snapshot, revision, data],
+  );
+  return snapshot;
+}
+
+type BoundaryProps<R extends Readable> = {
+  readonly view: ResourceView<R>;
   readonly pending: ReactNode;
   readonly failed: ComponentType<{
+    readonly view: ResourceView<R>;
     readonly error: unknown;
-    readonly retry: () => Promise<unknown>;
   }>;
   readonly children?: ReactNode;
-}
+};
+
 type BoundaryState = {
-  readonly read: object | null;
+  readonly read: Read | null;
   readonly failure: { readonly error: unknown } | null;
 };
-export class ViewBoundary extends Component<BoundaryProps, BoundaryState> {
+
+class Boundary<R extends Readable> extends Component<
+  BoundaryProps<R>,
+  BoundaryState
+> {
   override state: BoundaryState = { read: null, failure: null };
-  static getDerivedStateFromProps(
-    props: BoundaryProps,
+  static getDerivedStateFromProps<S extends Readable>(
+    { view }: BoundaryProps<S>,
     state: BoundaryState,
   ): BoundaryState | null {
-    return props.view.selected === state.read
-      ? null
-      : { read: props.view.selected, failure: null };
+    const { read } = lookup(views, view);
+    const { updateState } = view;
+    if (read !== state.read) {
+      return { read, failure: null };
+    }
+    if (
+      state.failure &&
+      updateState.status === "failed" &&
+      !Object.is(state.failure.error, updateState.error)
+    ) {
+      return { read, failure: { error: updateState.error } };
+    }
+    return null;
   }
   static getDerivedStateFromError(
     error: unknown,
@@ -127,11 +205,32 @@ export class ViewBoundary extends Component<BoundaryProps, BoundaryState> {
   override render(): ReactNode {
     const { children, pending, failed, view } = this.props;
     if (this.state.failure) {
-      return createElement(failed, {
+      return createReactElement(failed, {
         error: this.state.failure.error,
-        retry: () => view.update({ type: "refresh" }),
+        view,
       });
     }
-    return createElement(Suspense, { fallback: pending }, children);
+    return createReactElement(Suspense, { fallback: pending }, children);
   }
 }
+
+declare module "react" {
+  function createElement<R extends Readable>(
+    type: typeof ViewBoundary,
+    props: Readonly<React.Attributes> & BoundaryProps<R>,
+    ...children: readonly React.ReactNode[]
+  ): React.ReactElement<
+    BoundaryProps<R>,
+    React.FunctionComponent<BoundaryProps<R>>
+  >;
+}
+
+export function ViewBoundary<R extends Readable>(
+  props: BoundaryProps<R>,
+): ReactNode {
+  return createReactElement(Boundary<R>, props);
+}
+export declare namespace ViewBoundary {
+  export const displayName: "ViewBoundary";
+}
+Object.defineProperty(ViewBoundary, "displayName", { value: "ViewBoundary" });

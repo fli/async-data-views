@@ -1,17 +1,19 @@
-export interface Parser<T> {
-  parse(value: unknown): T;
-}
-
 export type Json =
   | null
   | boolean
   | number
   | string
   | readonly Json[]
-  | { readonly [key: string]: Json };
-export type Immutable<T> = T extends object
-  ? { readonly [K in keyof T]: Immutable<T[K]> }
-  : T;
+  | { readonly [key: string]: Json; readonly [key: symbol]: never };
+export type Immutable<V> = [V] extends [infer T extends V]
+  ? Json extends T
+    ? T
+    : T extends string | number | boolean | bigint
+      ? T
+      : T extends object
+        ? { readonly [K in keyof T]: Immutable<T[K]> }
+        : T
+  : never;
 
 const immutable = new WeakSet<object>();
 
@@ -67,11 +69,9 @@ function copy(value: unknown, json: boolean, ancestors: Set<object>): unknown {
 }
 
 export function canonical(value: unknown): Json {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The JSON branch rejects every non-JSON leaf before returning.
   return copy(value, true, new Set()) as Json;
 }
 
 export function snapshot<T>(value: T): Immutable<T> {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The copier preserves the validated plain-data shape and recursively freezes each container.
   return copy(value, false, new Set()) as Immutable<T>;
 }

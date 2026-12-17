@@ -76,7 +76,9 @@
               "Entry",
               "ScopeUnavailableError",
               "ViewOwner",
-              "Scope"
+              "Scope",
+              "Operation",
+              "Accepts"
             ]
           },
           {
@@ -101,13 +103,83 @@
   },
   "overrides": [
     {
-      "files": ["test/**/*.ts"],
+      "files": [
+        "src/identity.ts",
+        "src/model.ts",
+        "src/next.ts",
+        "src/operations.ts",
+        "src/pagination.ts",
+        "src/react.ts",
+        "src/resources.ts",
+        "src/scope.ts"
+      ],
+      "rules": {
+        "typescript/no-unsafe-type-assertion": "off"
+      }
+    },
+    {
+      "files": ["src/pagination.ts", "src/scope.ts", "src/view.ts"],
+      "rules": {
+        "no-await-in-loop": "off"
+      }
+    },
+    {
+      "files": [
+        "test/core.test.ts",
+        "test/react.test.ts",
+        "test/transfer.test.ts"
+      ],
+      "rules": {
+        "typescript/prefer-readonly-parameter-types": "off"
+      }
+    },
+    {
+      "files": ["test/**/*.ts", "test/**/*.mjs"],
       "env": {
         "node": true
       },
       "rules": {
         "require-await": "off",
         "typescript/require-await": "off"
+      }
+    },
+    {
+      "files": [
+        "src/operations.ts",
+        "src/observations.ts",
+        "src/pagination.ts",
+        "src/resources.ts"
+      ],
+      "rules": {
+        "typescript/no-unsafe-class-instance-assignment": "off"
+      }
+    },
+    {
+      "files": ["src/contracts.ts"],
+      "rules": {
+        "typescript/no-generated-empty-object-type": "off"
+      }
+    },
+    {
+      "files": ["src/contracts.ts", "src/view.ts"],
+      "rules": {
+        "no-redeclare": "off"
+      }
+    },
+    {
+      "files": ["test/definitions.test.mjs"],
+      "rules": { "unicorn/no-thenable": "off" }
+    },
+    {
+      "files": ["test/definitions.test.mjs", "test/surface.test.mjs"],
+      "rules": {
+        "no-await-in-loop": "off",
+        "typescript/no-unsafe-class-instance-assignment": "off",
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-misused-spread": "off"
       }
     }
   ],

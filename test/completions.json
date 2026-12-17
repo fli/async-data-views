@@ -1,0 +1,451 @@
+{
+  "type Public = api.|": [
+    "Binding",
+    "Command",
+    "CommandOperation",
+    "CommandResponse",
+    "CommandResult",
+    "ConfirmedTarget",
+    "DerivedResource",
+    "Immutable",
+    "Json",
+    "PaginatedResource",
+    "RecoveryToken",
+    "Resource",
+    "ResourceSnapshot",
+    "Schema",
+    "Scope",
+    "ScopeUnavailableError",
+    "ServerData",
+    "ViewSnapshot"
+  ],
+  "type Public = react.|": [
+    "ResourceView",
+    "ViewUpdateResult",
+    "ViewUpdateState"
+  ],
+  "react.|": ["ViewBoundary", "useResourceView", "useViewSnapshot"],
+  "server.|": ["readForClient"],
+  "server.readForClient({ | })": ["key", "resource", "scope"],
+  "api.createScope({scopeKey:\"viewer\",bindings:[],sources:[({ | })=>()=>{}]})": [
+    "publish",
+    "scopeKey"
+  ],
+  "api.defineCommand({id:\"save\",target:course,inputSchema:api.defineSchema({parse:String}),outputSchema:api.defineSchema({parse:String})}).prepare(({target})=>target.|)": [
+    "data",
+    "key",
+    "revision"
+  ],
+  "renameCourse.bind({execute:async()=>{},recover:async({ | })=>{}})": [
+    "operationId",
+    "payload",
+    "scopeKey",
+    "signal"
+  ],
+  "api.|": [
+    "ScopeUnavailableError",
+    "createResourceSnapshot",
+    "createScope",
+    "defineCommand",
+    "defineDerivedResource",
+    "definePaginatedResource",
+    "defineResource",
+    "defineSchema",
+    "executeCommand",
+    "recoverOperation"
+  ],
+  "scope.|": ["dispose"],
+  "view.|": ["matchesRequestedKey", "update", "updateState"],
+  "view.updateState.|": ["status"],
+  "grid.|": ["canLoadMore", "matchesRequestedKey", "update", "updateState"],
+  "api.defineResource({ | })": [
+    "compareRevisions",
+    "id",
+    "keySchema",
+    "rawDataSchema"
+  ],
+  "api.defineCommand({ | })": ["id", "inputSchema", "outputSchema", "target"],
+  "api.defineDerivedResource({ | })": [
+    "dependencies",
+    "getKeys",
+    "id",
+    "keySchema"
+  ],
+  "api.definePaginatedResource({ | })": [
+    "getPageKey",
+    "id",
+    "keySchema",
+    "page"
+  ],
+  "api.createScope({ | })": ["bindings", "scopeKey", "sources"],
+  "api.createResourceSnapshot({ | })": [
+    "key",
+    "rawData",
+    "resource",
+    "revision"
+  ],
+  "snapshot.|": ["data", "key"],
+  "snapshot.data.|": ["structure", "title"],
+  "operation.|": ["catch", "finally", "then"],
+  "recoveryToken.|": [],
+  "useResourceView({ | })": ["key", "resource", "scope", "serverData"],
+  "useViewSnapshot({ | })": ["view"],
+  "executeCommand({ | })": ["command", "input", "target"],
+  "executeCommand({ command:renameCourse, | })": ["input", "target"],
+  "executeCommand({ command:renameCourse,target:snapshot,input:{ | } })": [
+    "title"
+  ],
+  "recoverOperation({ | })": ["recoveryToken"],
+  "course.bind({maxBatchSize:40,read:async({ | })=>[]})": [
+    "keys",
+    "scopeKey",
+    "signal"
+  ],
+  "renameCourse.bind({execute:async({ | })=>{}})": [
+    "operationId",
+    "payload",
+    "scopeKey",
+    "signal"
+  ],
+  "renameCourse.bind({execute:async({ payload })=>{ payload.| }})": [
+    "courseId",
+    "expectedRevision",
+    "title"
+  ],
+  "if (result.status==='unknown') result.|": [
+    "operationId",
+    "reason",
+    "recoveryToken",
+    "status"
+  ],
+  "if (result.status==='rejected') result.|": [
+    "operationId",
+    "reason",
+    "status"
+  ],
+  "if (result.status==='committed') result.|": [
+    "confirmedTarget",
+    "operationId",
+    "output",
+    "status"
+  ],
+  "if (result.status==='not-started') result.|": ["reason", "status"],
+  "if (result.status==='committed') result.confirmedTarget?.|": ["data", "key"],
+  "if (result.status==='committed-with-unusable-response') result.|": [
+    "operationId",
+    "reason",
+    "status"
+  ],
+  "if (view.updateState.status==='failed') view.updateState.|": [
+    "error",
+    "status"
+  ],
+  "view.update({type:'wait-for-data', |})": ["after"],
+  "useViewSnapshot({view:grid}).data.|": ["hasMore", "items"],
+  "course.|": ["bind"],
+  "renameCourse.|": ["bind"],
+  "course.bind({ | })": ["maxBatchSize", "read"],
+  "renameCourse.bind({ | })": ["execute", "recover"],
+  "view.update({type:'|'})": ["refresh", "wait-for-data"],
+  "grid.update({type:'|'})": ["refresh", "wait-for-data"],
+  "if (grid.canLoadMore) grid.update({type:'|'})": [
+    "load-more",
+    "refresh",
+    "wait-for-data"
+  ],
+  "api.definePaginatedResource({getPageKey:({ | })=>\"\",page:assetPage,keySchema:text,id:\"list\"})": [
+    "cursor",
+    "key"
+  ],
+  "api.definePaginatedResource({getPageKey:({cursor})=>cursor?.|,page:assetPage,keySchema:text,id:\"list\"})": [
+    "pos"
+  ],
+  "api.defineSchema({ | })": ["parse"],
+  "api.defineSchema({parse:String}).|": ["parse"],
+  "api.defineResource({rawDataSchema:api.defineSchema({parse(value){return {label:String(value)}}})}).decode(raw=>raw.|)": [
+    "label"
+  ],
+  "api.defineDerivedResource({getKeys:key=>({course:key.|}),keySchema:api.defineSchema({parse(value){return {slug:String(value)}}})})": [
+    "slug"
+  ],
+  "api.defineDerivedResource({keySchema:api.defineSchema({parse(value){return {slug:String(value)}}}),getKeys:key=>({course:key.|})})": [
+    "slug"
+  ],
+  "api.definePaginatedResource({getPageKey:({key})=>key.|,keySchema:api.defineSchema({parse(value){return {filter:String(value)}}})})": [
+    "filter"
+  ],
+  "api.definePaginatedResource({keySchema:api.defineSchema({parse(value){return {filter:String(value)}}}),getPageKey:({key})=>key.|})": [
+    "filter"
+  ],
+  "api.defineCommand({inputSchema:api.defineSchema({parse(value){return {title:String(value)}}})}).prepare(({input})=>input.|)": [
+    "title"
+  ],
+  "api.defineCommand({target:\"scope\",inputSchema:api.defineSchema({parse(value){return {title:String(value)}}}),outputSchema:text,id:0}).prepare(({input})=>input.|)": [
+    "title"
+  ],
+  "api.defineResource({compareRevisions:()=>\"bad\",keySchema:text,rawDataSchema:api.defineSchema({parse(value){return {label:String(value)}}}),id:\"label\"}).decode(raw=>raw.|)": [
+    "label"
+  ],
+  "api.defineSchema({parse:value=>({id:String(value)})}).parse(1).|": ["id"],
+  "executeCommand({command:toggle,input:\"|\"})": ["start", "stop"],
+  "executeCommand({input:\"|\",command:toggle})": ["start", "stop"],
+  "api.defineResource({id:\"r\",keySchema:text,rawDataSchema:text,compareRevisions:()=>0}).|": [
+    "decode"
+  ],
+  "api.defineResource({}).|": ["decode"],
+  "api.defineDerivedResource({id:\"d\",keySchema:text,dependencies:{course},getKeys:key=>({course:key})}).|": [
+    "select"
+  ],
+  "api.defineDerivedResource({}).|": ["select"],
+  "api.defineCommand({id:\"c\",inputSchema:text,outputSchema:text,target:\"scope\"}).|": [
+    "prepare"
+  ],
+  "api.defineCommand({}).|": ["prepare"],
+  "api.defineResource({keySchema:{ | }})": ["parse"],
+  "api.defineResource({rawDataSchema:{ | }})": ["parse"],
+  "api.defineCommand({inputSchema:{ | }})": ["parse"],
+  "api.defineCommand({outputSchema:{ | }})": ["parse"],
+  "api.defineDerivedResource({keySchema:{ | }})": ["parse"],
+  "api.definePaginatedResource({keySchema:{ | }})": ["parse"],
+  "executeCommand({command:{ | }})": ["bind"],
+  "useResourceView({resource:{ | }})": [],
+  "useResourceView({scope:{ | }})": ["dispose"],
+  "useResourceView({resource:course,serverData:{ | }})": [],
+  "recoverOperation({recoveryToken:{ | }})": [],
+  "api.createScope({bindings:[{ | }]})": [],
+  "useViewSnapshot({view:{ | }})": [
+    "matchesRequestedKey",
+    "update",
+    "updateState"
+  ],
+  "executeCommand({command:renameCourse,target:{ | }})": ["data", "key"],
+  "executeCommand({command:toggle,target:{ | }})": ["dispose"],
+  "api.defineCommand({target:row}).prepare(({target})=>target.data.stats.|)": [
+    "currency",
+    "total"
+  ],
+  "api.defineCommand({target:row}).prepare(({ | })=>123)": ["input", "target"],
+  "api.defineDerivedResource({dependencies:{row,course}}).select(({ | })=>0)": [
+    "course",
+    "row"
+  ],
+  "api.defineDerivedResource({dependencies:{row,course}}).select(({row})=>row.stats.|)": [
+    "currency",
+    "total"
+  ],
+  "api.defineDerivedResource({getKeys:()=>({ | }),dependencies:{row,course}})": [
+    "course",
+    "row"
+  ],
+  "api.defineDerivedResource({dependencies:{row,course},getKeys:()=>({row:{ | }})})": [
+    "id",
+    "org"
+  ],
+  "api.defineResource({rawDataSchema:api.defineSchema({parse:()=>({name:\"\",info:{count:0}})})}).decode(({info})=>info.|)": [
+    "count"
+  ],
+  "executeCommand({command:change,input:{ | }})": [
+    "destination",
+    "kind",
+    "title"
+  ],
+  "executeCommand({input:{kind:\"|\"},command:change})": ["move", "rename"],
+  "executeCommand({input:{kind:\"rename\", | },command:change})": ["title"],
+  "executeCommand({command:change,input:{ | ,kind:\"move\"}})": ["destination"],
+  "executeCommand({command:change,input:{kind:\"move\",destination:{ | }}})": [
+    "id",
+    "org"
+  ],
+  "executeCommand({input:[{ | }],command:batch})": ["id", "org"],
+  "executeCommand({input:[{ | }],command:tuple})": ["id", "org"],
+  "executeCommand({command:tuple,input:[{}, { | }]})": ["stats", "title"],
+  "api.createResourceSnapshot({rawData:{stats:{ | }},resource:row})": [
+    "currency",
+    "total"
+  ],
+  "change.bind({execute:async()=>({status:\"|\"})})": [
+    "committed",
+    "committed-with-unusable-response",
+    "rejected",
+    "unknown"
+  ],
+  "change.bind({execute:async()=>({status:\"committed\", | })})": [
+    "output",
+    "snapshots"
+  ],
+  "change.bind({execute:async()=>({status:\"unknown\", | })})": [
+    "reason",
+    "snapshots"
+  ],
+  "change.bind({async execute(){return {status:\"committed\",output:{stats:{ | }}}}})": [
+    "currency",
+    "total"
+  ],
+  "change.bind({async recover({payload}){payload.key.|}})": ["id", "org"],
+  "change.bind({recover:async()=>({status:\"rejected\", | })})": [
+    "reason",
+    "snapshots"
+  ],
+  "change.bind({recover:async()=>({status:\"committed\",output:{ | }})})": [
+    "stats",
+    "title"
+  ],
+  "view.update({type:\"refresh\", | })": [],
+  "if(grid.canLoadMore) grid.update({type:\"load-more\", | })": [],
+  "const element=<react.ViewBoundary | />": [
+    "children",
+    "failed",
+    "key",
+    "pending",
+    "view"
+  ],
+  "const element=<react.ViewBoundary failed={({view})=>{view.|}} view={grid} pending={null}/>": [
+    "canLoadMore",
+    "matchesRequestedKey",
+    "update",
+    "updateState"
+  ],
+  "const element=<react.ViewBoundary failed={({view})=>{useViewSnapshot({view}).data.|}} view={grid} />": [
+    "hasMore",
+    "items"
+  ],
+  "createElement(react.ViewBoundary,{view:grid,pending:null,failed:({view})=>{view.|;return null}})": [
+    "canLoadMore",
+    "matchesRequestedKey",
+    "update",
+    "updateState"
+  ],
+  "createElement(react.ViewBoundary,{failed:({view})=>{useViewSnapshot({view}).data.|;return null},view:grid,pending:null})": [
+    "hasMore",
+    "items"
+  ],
+  "createElement(react.ViewBoundary,{view,pending:null,failed:({view})=>{view.|;return null}})": [
+    "matchesRequestedKey",
+    "update",
+    "updateState"
+  ],
+  "createElement(react.ViewBoundary,{view:grid,pending:null,failed:({ | })=>null})": [
+    "error",
+    "view"
+  ],
+  "useResourceView({key:{ | },resource:row})": ["id", "org"],
+  "useResourceView({resource:row,key:{id:\"\", | }})": ["org"],
+  "server.readForClient({key:{ | },resource:row})": ["id", "org"],
+  "server.readForClient({resource:row,key:{id:\"\", | }})": ["org"],
+  "api.createResourceSnapshot({key:{ | },resource:row})": ["id", "org"],
+  "api.createResourceSnapshot({resource:row,key:{id:\"\", | }})": ["org"],
+  "executeCommand({input:{ | }})": [],
+  "executeCommand({target:scope,input:{ | }})": [],
+  "useResourceView({scope,key:{ | }})": [],
+  "server.readForClient({scope,key:{ | }})": [],
+  "api.createResourceSnapshot({key:{ | }})": [],
+  "api.createResourceSnapshot({rawData:{ | }})": [],
+  "api.definePaginatedResource({page:{ | }})": ["bind"],
+  "const parsed=api.defineSchema({parse:v=>v?{kind:\"ok\",name:String(v)}:{kind:\"fail\",reason:String(v)}}).parse(1); if(parsed.kind===\"ok\")parsed.|": [
+    "kind",
+    "name"
+  ],
+  "const task=api.defineCommand({target:\"scope\",inputSchema:text}).prepare(({input})=>({label:input})); task.bind({async execute({payload}){payload.|}})": [
+    "label"
+  ],
+  "const leaf=api.defineResource({rawDataSchema:text}).decode(raw=>({info:{name:raw}})); useViewSnapshot({view:useResourceView({scope,resource:leaf,key:\"a\"})}).data.info.|": [
+    "name"
+  ],
+  "const summary=api.defineDerivedResource({dependencies:{course}}).select(({course})=>({card:course})); useViewSnapshot({view:useResourceView({scope,resource:summary,key:\"a\"})}).data.card.|": [
+    "structure",
+    "title"
+  ],
+  "const data=api.defineSchema({parse:v=>v?{kind:\"ok\",name:String(v)}:{kind:\"fail\",reason:String(v)}}).parse(1); if(data.kind===\"fail\")data.|": [
+    "kind",
+    "reason"
+  ],
+  "const data=useViewSnapshot({view:useResourceView({scope,key:\"k\",resource:api.defineResource({rawDataSchema:text}).decode(v=>v?{kind:\"ok\",name:v}:{kind:\"fail\",reason:v})})}).data; if(data.kind===\"fail\")data.|": [
+    "kind",
+    "reason"
+  ],
+  "const data=useViewSnapshot({view:useResourceView({scope,key:\"k\",resource:api.defineDerivedResource({dependencies:{course}}).select(({course})=>course.title?{kind:\"ok\",name:course.title}:{kind:\"fail\",reason:\"\"})})}).data; if(data.kind===\"fail\")data.|": [
+    "kind",
+    "reason"
+  ],
+  "api.defineCommand({inputSchema:text,target:\"scope\"}).prepare(({input})=>input?{kind:\"ok\",name:input}:{kind:\"fail\",reason:\"\"}).bind({async execute({payload}){if(payload.kind===\"ok\")payload.|}})": [
+    "kind",
+    "name"
+  ],
+  "const user=api.defineSchema({parse:v=>({session:v?{kind:\"ok\",name:String(v)}:{kind:\"fail\",reason:\"invalid\"}})}).parse(null).session; if(user.kind===\"ok\")user.|": [
+    "kind",
+    "name"
+  ],
+  "const events=api.defineResource({rawDataSchema:text}).decode(v=>({data:{entries:[v?{kind:\"ok\",name:v}:{kind:\"fail\",reason:\"none\"}]}}));const event=useViewSnapshot({view:useResourceView({scope,resource:events,key:\"x\"})}).data.data.entries[0];if(event.kind===\"fail\")event.|": [
+    "kind",
+    "reason"
+  ],
+  "const card=api.defineDerivedResource({dependencies:{course}}).select(({course})=>({result:course.title?{kind:\"ok\",title:course.title}:{kind:\"fail\",reason:\"none\"}}));const item=useViewSnapshot({view:useResourceView({scope,resource:card,key:\"x\"})}).data.result;if(item.kind===\"ok\")item.|": [
+    "kind",
+    "title"
+  ],
+  "api.defineCommand({inputSchema:text}).prepare(({input})=>({result:input?{kind:\"ok\",value:input}:{kind:\"fail\",reason:\"none\"}})).bind({async execute({payload}){if(payload.result.kind===\"fail\")payload.result.|}})": [
+    "kind",
+    "reason"
+  ],
+  "api.defineDerivedResource({getKeys:key=>({ | })})": [],
+  "api.defineDerivedResource({getKeys:key=>({ | }),dependencies:{row,course}})": [
+    "course",
+    "row"
+  ],
+  "api.defineDerivedResource({dependencies:{row,course},getKeys:key=>({course:key, | })})": [
+    "row"
+  ],
+  "api.defineDerivedResource({dependencies:{row,course},getKeys:key=>({row:{ | }})})": [
+    "id",
+    "org"
+  ],
+  "api.definePaginatedResource({getPageKey:({ | })=>null})": ["cursor", "key"],
+  "api.definePaginatedResource({getPageKey:()=>({ | })})": [],
+  "api.definePaginatedResource({keySchema:text,getPageKey:({key})=>({ | })})": [],
+  "api.definePaginatedResource({getPageKey:({key,cursor})=>({ | }),page:feed,keySchema:text,id:\"list\"})": [
+    "cursor",
+    "org",
+    "slug"
+  ],
+  "api.definePaginatedResource({page:feed,getPageKey:({key,cursor})=>({org:key, | })})": [
+    "cursor",
+    "slug"
+  ],
+  "api.definePaginatedResource({page:feed,getPageKey:({key,cursor})=>({cursor:{ | }})})": [
+    "pos"
+  ],
+  "api.definePaginatedResource({page:feed,getPageKey:()=>({ | })})": [
+    "cursor",
+    "org",
+    "slug"
+  ],
+  "api.defineCommand({}).prepare(()=>0).bind({execute:async()=>({status:\"committed\",output:{ | }})})": [],
+  "api.defineCommand({outputSchema:api.defineSchema({parse:()=>({label:\"s\"})})}).prepare(()=>0).bind({execute:async()=>({status:\"committed\",output:{ | }})})": [
+    "label"
+  ],
+  "api.defineResource({keySchema:api.defineSchema({parse:()=>({slug:\"id\"})})}).decode(String).bind({async read({keys:[key]}){key.|}})": [
+    "slug"
+  ],
+  "api.defineResource({}).decode(raw=>raw.|)": [],
+  "api.defineDerivedResource({}).select(({ | })=>0)": [],
+  "api.defineCommand({}).prepare(({ | })=>0)": ["input", "target"],
+  "api.defineCommand({target:\"|\"})": ["scope"],
+  "row.bind({async read({keys:[{ | }]}){return []}})": ["id", "org"],
+  "const boundary=<react.ViewBoundary failed={({ | })=>null} />": [
+    "error",
+    "view"
+  ],
+  "if(result.status===\"|\"){}": [
+    "committed",
+    "committed-with-unusable-response",
+    "not-started",
+    "rejected",
+    "unknown"
+  ],
+  "if(grid.updateState.status===\"|\"){}": ["failed", "idle", "preparing"],
+  "const partial=api.definePaginatedResource({page:feed});useViewSnapshot({view:useResourceView({resource:partial,key:\"id\",scope})}).data.|": [
+    "hasMore",
+    "items"
+  ],
+  "view.update({ | })": ["after", "type"]
+}

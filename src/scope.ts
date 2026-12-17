@@ -1,70 +1,91 @@
+import { ReadCache } from "./cache.js";
 import { ScopeUnavailableError } from "./authority.js";
-import { Entry, dependsOn } from "./entry.js";
-import { fromWire } from "./model.js";
-import { canonical, snapshot } from "./identity.js";
-import type {
-  Binding,
-  ChangeSource,
-  CommandRef,
-  Observation,
-  Read,
-  ReadContext,
-  ResourceRef,
-  SourceEvent,
-  Transfer,
+import type { Binding, Exact, ResourceSnapshot, Scope } from "./contracts.js";
+import type { Entry } from "./entry.js";
+import {
+  exact,
+  handlerOf,
+  lookup,
+  snapshotOf,
+  type Handler,
+  type Load,
+  type Read,
+  type ReadResult,
+  type ResourceRef,
 } from "./model.js";
-import { Operations, type Execution, type RecoveryRef } from "./operations.js";
+import {
+  readSnapshot,
+  Revisions,
+  type DecodedSnapshot,
+} from "./observations.js";
+import { collect, Delivery, serialize, type Transfer } from "./transfer.js";
 
-type Ref = ResourceRef<unknown>;
-export interface ScopeOptions {
-  readonly authority: string;
+interface ScopeOptions {
+  readonly scopeKey: string;
   readonly bindings: readonly Binding[];
-  readonly sources?: readonly ChangeSource[];
-  readonly maxIdleReads?: number;
+  readonly sources?: readonly ((args: {
+    readonly scopeKey: string;
+    readonly publish: (snapshot: ResourceSnapshot) => void;
+  }) => () => void)[];
+}
+
+const scopes = new WeakMap<Scope, Runtime>();
+
+export function createScope<A extends ScopeOptions>(
+  options: Exact<A, ScopeOptions>,
+): Scope {
+  exact(options, ["scopeKey", "bindings", "sources"]);
+  const runtime = new Runtime(options);
+  const scope = Object.freeze({
+    dispose: () => {
+      runtime.dispose();
+    },
+  }) as Scope;
+  scopes.set(scope, runtime);
+  return scope;
+}
+
+export function runtimeOf(scope: Scope): Runtime {
+  return lookup(scopes, scope);
 }
 
 export class Runtime {
-  readonly operations: Operations = new Operations(this);
-  readonly authority: string;
+  readonly scopeKey: string;
   private readonly controller = new AbortController();
   readonly signal: AbortSignal = this.controller.signal;
-  private readonly bindings = new Map<string, Binding>();
-  private readonly entries = new Map<string, Entry>();
-  private readonly floors = new Map<string, string>();
-  private readonly deliveries = new WeakSet<Transfer>();
-  private readonly required = new Map<string, string>();
+  private readonly bindings = new Map<string, Handler>();
+  private readonly cache = new ReadCache(this.bindings);
+  private readonly revisions = new Revisions(this);
+  private readonly deliveries = new WeakMap<Transfer, Delivery>();
   private readonly pending = new Set<Entry>();
   private readonly cleanups: (() => void)[] = [];
-  private readonly capacity: number;
 
   constructor(options: ScopeOptions) {
-    this.authority = options.authority;
-    this.capacity = options.maxIdleReads ?? 256;
-    if (
-      !this.authority ||
-      !Number.isSafeInteger(this.capacity) ||
-      this.capacity < 1
-    ) {
-      throw new TypeError("Invalid scope options");
+    this.scopeKey = options.scopeKey;
+    if (typeof this.scopeKey !== "string" || !this.scopeKey) {
+      throw new TypeError("Invalid scope key");
     }
     for (const binding of options.bindings) {
-      const id = binding.definition.id;
-      if (this.bindings.has(id)) {
-        throw new TypeError("Duplicate binding: " + id);
+      const handler = handlerOf(binding);
+      if (this.bindings.has(handler.id)) {
+        throw new TypeError("Duplicate binding: " + handler.id);
       }
-      this.bindings.set(id, binding);
+      this.bindings.set(handler.id, handler);
     }
     try {
       for (const source of options.sources ?? []) {
-        const stop = source((event) => {
-          this.receive(event);
-        }, this.authority);
-        if (this.signal.aborted) {
-          stop();
-        } else {
-          this.cleanups.push(stop);
+        const stop = source({
+          scopeKey: this.scopeKey,
+          publish: (row) => {
+            if (!this.signal.aborted) {
+              this.applySnapshots([row]);
+            }
+          },
+        });
+        if (typeof stop !== "function") {
+          throw new TypeError("Expected source cleanup");
         }
-        this.signal.throwIfAborted();
+        this.cleanups.push(stop);
       }
     } catch (error) {
       this.dispose();
@@ -72,7 +93,7 @@ export class Runtime {
     }
   }
 
-  binding(id: string): Binding {
+  binding(id: string): Handler {
     const binding = this.bindings.get(id);
     if (!binding) {
       throw new TypeError("Missing binding: " + id);
@@ -80,51 +101,9 @@ export class Runtime {
     return binding;
   }
 
-  private entry(ref: Ref): Entry {
+  private entry(ref: ResourceRef): Entry {
     this.signal.throwIfAborted();
-    let entry = this.entries.get(ref.key);
-    if (entry && entry.ref.declaration !== ref.declaration) {
-      throw new TypeError("Conflicting resource declarations: " + ref.id);
-    }
-    if (entry) {
-      this.entries.delete(ref.key);
-    } else {
-      if (
-        ref.compute
-          ? this.bindings.has(ref.id)
-          : this.binding(ref.id).definition !== ref.declaration
-      ) {
-        throw new TypeError("Conflicting binding: " + ref.id);
-      }
-      entry = new Entry(ref);
-    }
-    this.entries.set(ref.key, entry);
-    return entry;
-  }
-
-  private prune() {
-    if (this.entries.size <= this.capacity) {
-      return;
-    }
-    let idle = 0;
-    for (const [key, entry] of Array.from(this.entries).toReversed()) {
-      if (
-        entry.active ||
-        entry.pins ||
-        entry.parents.size > 0 ||
-        entry.listeners.size > 0 ||
-        this.pending.has(entry)
-      ) {
-        continue;
-      }
-      if (++idle <= this.capacity) {
-        continue;
-      }
-      this.entries.delete(key);
-      for (const child of entry.dependencies) {
-        child.parents.delete(entry);
-      }
-    }
+    return this.cache.access(ref);
   }
 
   private notify(entry: Entry) {
@@ -137,8 +116,8 @@ export class Runtime {
           for (const listener of listeners) {
             listener();
           }
+          this.cache.release(item);
         }
-        this.prune();
       });
     }
     this.pending.add(entry);
@@ -150,6 +129,10 @@ export class Runtime {
     }
     visited.add(entry);
     entry.generation++;
+    if (entry.staged) {
+      entry.staged = undefined;
+      entry.wake?.();
+    }
     entry.failed = false;
     entry.cached = undefined;
     this.notify(entry);
@@ -158,30 +141,7 @@ export class Runtime {
     }
   }
 
-  invalidate(refs: readonly Ref[]): void {
-    const selected = new Set<Entry>();
-    for (const ref of refs) {
-      if (ref.family === undefined) {
-        const entry = this.entries.get(ref.key);
-        if (entry) {
-          selected.add(entry);
-        }
-      } else {
-        for (const entry of this.entries.values()) {
-          if (entry.ref.family === ref.family) {
-            selected.add(entry);
-          }
-        }
-      }
-    }
-    this.invalidateDependencies(selected);
-  }
-
-  refresh(ref: Ref, onlyFailures: boolean = false): void {
-    this.invalidateDependencies([this.entry(ref)], onlyFailures);
-  }
-
-  private invalidateDependencies(roots: Iterable<Entry>, onlyFailures = false) {
+  refresh(ref: ResourceRef, onlyFailures: boolean = false): void {
     const dirty = new Set<Entry>();
     const seen = new Set<Entry>();
     const visit = (entry: Entry) => {
@@ -191,175 +151,151 @@ export class Runtime {
       seen.add(entry);
       if (!onlyFailures || entry.failed) {
         this.dirty(entry, dirty);
+        if (!onlyFailures) {
+          entry.wake?.();
+        }
       }
       for (const child of entry.dependencies) {
         visit(child);
       }
     };
-    for (const root of roots) {
-      visit(root);
+    visit(this.entry(ref));
+  }
+
+  private available(row: DecodedSnapshot, previous?: DecodedSnapshot) {
+    const entry = this.cache.get(row.ref);
+    const next = this.revisions.choose(row, previous ?? entry?.accepted);
+    return next && (next !== entry?.accepted || (entry.cached && !entry.failed))
+      ? next
+      : undefined;
+  }
+
+  private plan(rows: readonly DecodedSnapshot[]) {
+    const selected = new Map<string, DecodedSnapshot>();
+    for (const row of rows) {
+      const next = this.available(row, selected.get(row.ref.cacheKey));
+      if (next) {
+        selected.set(row.ref.cacheKey, next);
+      }
+    }
+    return new Map(
+      Array.from(selected.values(), (row) => [this.entry(row.ref), row]),
+    );
+  }
+
+  private install(accepted: ReadonlyMap<Entry, DecodedSnapshot>) {
+    const dirty = new Set<Entry>();
+    for (const [entry, item] of accepted) {
+      if (entry.accepted !== item) {
+        this.dirty(entry, dirty);
+      }
+    }
+    const superseded = new Set<() => void>();
+    for (const [entry, item] of accepted) {
+      if (entry.cached && entry.accepted === item) {
+        continue;
+      }
+      this.revisions.record(item);
+      entry.accepted = item;
+      entry.cached = readSnapshot(item);
+      if (entry.wake) {
+        superseded.add(entry.wake);
+      }
+    }
+    for (const wake of superseded) {
+      wake();
     }
   }
 
-  private require(ref: Ref, revision: string) {
-    const binding = this.binding(ref.id);
+  applySnapshots(
+    snapshots: readonly ResourceSnapshot[],
+    target?: ResourceRef,
+  ): DecodedSnapshot | undefined {
+    const entry = target && this.cache.get(target);
+    let accepted: Map<Entry, DecodedSnapshot>;
+    let rows: readonly DecodedSnapshot[];
+    try {
+      rows = snapshots.map((item) => this.revisions.decode(snapshotOf(item)));
+      accepted = this.plan(rows);
+    } catch (error) {
+      if (entry) {
+        this.dirty(entry, new Set());
+      }
+      throw error;
+    }
     if (
-      binding.kind !== "authority" ||
-      ref.declaration !== binding.definition
+      entry &&
+      !accepted.has(entry) &&
+      !(
+        entry.active &&
+        rows.some((row) => row.ref.cacheKey === entry.ref.cacheKey)
+      )
     ) {
-      throw new TypeError("Expected authoritative resource");
-    }
-    const floor = this.required.get(ref.key) ?? this.floors.get(ref.key);
-    if (floor !== undefined && binding.handler.compare(revision, floor) <= 0) {
-      return;
-    }
-    this.required.set(ref.key, revision);
-    this.invalidate([ref]);
-  }
-
-  private receive(event: SourceEvent) {
-    if (this.signal.aborted) {
-      return;
-    }
-    switch (event.kind) {
-      case "observation":
-        this.admit(event.observation);
-        break;
-      case "invalidate":
-        this.invalidate(event.refs);
-        break;
-      case "require":
-        this.require(event.ref, event.revision);
-        break;
-      case "resync": {
-        const visited = new Set<Entry>();
-        for (const entry of this.entries.values()) {
-          this.dirty(entry, visited);
-        }
-        break;
-      }
-      case "unavailable":
-        this.dispose();
-        break;
-    }
-  }
-
-  private accept(entry: Entry, wire: Observation, external: boolean): unknown {
-    const binding = this.binding(wire.id);
-    if (binding.kind !== "authority") {
-      throw new TypeError("An observation needs a resource authority");
-    }
-    if (typeof wire.revision !== "string") {
-      throw new TypeError("Invalid revision");
-    }
-    const required = this.required.get(entry.ref.key);
-    if (
-      required !== undefined &&
-      binding.handler.compare(wire.revision, required) < 0
-    ) {
-      if (external) {
-        return entry.accepted?.value;
-      }
-      throw new Error("Read does not satisfy the required revision");
-    }
-    const floor = this.floors.get(entry.ref.key);
-    const order =
-      floor === undefined ? 1 : binding.handler.compare(wire.revision, floor);
-    if (!Number.isFinite(order)) {
-      throw new TypeError("Invalid revision comparison");
-    }
-    if (order < 0) {
-      if (external || entry.accepted) {
-        return entry.accepted?.value;
-      }
-      throw new Error("Observation is older than the accepted revision");
-    }
-    const raw = canonical(wire.value);
-    if (order === 0 && entry.accepted) {
-      if (JSON.stringify(raw) !== JSON.stringify(entry.accepted.wire.value)) {
-        throw new Error("Conflicting values at equal revision");
-      }
-      return entry.accepted.value;
-    }
-    const value = snapshot(entry.ref.output.parse(raw));
-    entry.accepted = {
-      value,
-      wire: Object.freeze({ ...wire, input: entry.ref.input, value: raw }),
-    };
-    this.floors.set(entry.ref.key, wire.revision);
-    this.required.delete(entry.ref.key);
-    if (external) {
       this.dirty(entry, new Set());
-      entry.wake?.();
-      entry.cached = Object.freeze({
-        ref: entry.ref,
-        promise: Promise.resolve(value),
-      });
     }
-    return value;
-  }
-
-  admit(wire: Observation): Entry {
-    this.signal.throwIfAborted();
-    if (wire.authority !== this.authority) {
-      throw new Error("Observation authority mismatch");
+    this.install(accepted);
+    if (target) {
+      const current = this.cache.get(target);
+      const item = current && accepted.get(current);
+      if (
+        item &&
+        rows.some(
+          (row) =>
+            row.ref.cacheKey === target.cacheKey &&
+            row.revision === item.revision,
+        )
+      ) {
+        return item;
+      }
     }
-    const binding = this.binding(wire.id);
-    if (binding.kind !== "authority") {
-      throw new TypeError("Expected authoritative binding");
-    }
-    const ref = binding.definition[fromWire](wire.input);
-    const entry = this.entry(ref);
-    this.accept(entry, wire, true);
-    this.prune();
-    return entry;
+    return undefined;
   }
 
   private async evaluate(
     entry: Entry,
-    context: ReadContext,
+    signal: AbortSignal,
+    load: Load,
     generation: number,
-  ) {
-    const { ref } = entry;
-    if (ref.compute) {
-      return snapshot(await ref.compute(context));
+  ): Promise<ReadResult> {
+    const { ref, binding, staged } = entry;
+    if (staged?.cached) {
+      const value = await staged.cached.promise;
+      signal.throwIfAborted();
+      await Promise.all(
+        Array.from(staged.dependencies, (dependency) => {
+          const child = this.entry(dependency.ref);
+          if (!child.active && !child.cached && !dependency.accepted) {
+            child.staged = dependency;
+          }
+          return load(dependency.ref);
+        }),
+      );
+      return value;
     }
-    const binding = this.binding(ref.id);
-    if (binding.kind === "command") {
-      throw new TypeError("Expected a read binding");
+    if (!binding) {
+      return { data: await entry.compose(load) };
     }
-    if (binding.kind === "computed") {
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- entry() matched this parsed input to its original resource declaration.
-      return snapshot(await binding.load(ref.input as never, context));
-    }
-    const { value, revision } = await binding.handler.read(
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- entry() matched this parsed input to its original resource declaration.
-      ref.input as never,
-      context,
-    );
-    this.signal.throwIfAborted();
+    const row = await binding.read(ref, {
+      scopeKey: this.scopeKey,
+      signal,
+      scopeSignal: this.signal,
+    });
+    signal.throwIfAborted();
     if (entry.generation !== generation) {
-      return entry.accepted?.value;
+      return { data: undefined };
     }
-    return this.accept(
-      entry,
-      {
-        id: ref.id,
-        input: ref.input,
-        authority: this.authority,
-        revision,
-        value,
-      },
-      false,
-    );
+    entry.accepted = this.revisions.acceptRead(row, entry.accepted);
+    return entry.accepted;
   }
 
-  prepare<T>(ref: ResourceRef<T>): Read<T> {
+  prepare(ref: ResourceRef, rendering = false): Read {
     const entry = this.entry(ref);
+    if (rendering) {
+      this.cache.render(entry);
+    }
     const previous = entry.cached ?? entry.active;
     if (previous) {
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- entry() checks declaration identity before reusing a read from the heterogeneous cache.
-      return previous as Read<T>;
+      return previous;
     }
     const evaluateGeneration = async () => {
       for (;;) {
@@ -369,39 +305,32 @@ export class Runtime {
         }
         const generation = entry.generation;
         const used = new Set<Entry>();
-        const context: ReadContext = {
-          signal: this.signal,
-          authority: this.authority,
-          load: <V>(childRef: ResourceRef<V>) => {
-            const child = this.entry(childRef);
-            if (dependsOn(child, entry)) {
-              throw new Error("Cyclic resource dependency: " + childRef.id);
-            }
-            used.add(child);
-            entry.dependencies.add(child);
-            child.parents.add(entry);
-            return this.prepare(childRef).promise;
-          },
+        const controller = new AbortController();
+        const load: Load = async (childRef) => {
+          controller.signal.throwIfAborted();
+          const child = this.entry(childRef);
+          entry.link(child);
+          used.add(child);
+          return (await this.prepare(childRef).promise).data;
         };
         try {
           const interrupted = new Promise<void>((resolve) => {
-            entry.wake = resolve;
+            entry.wake = () => {
+              controller.abort(this.signal.reason);
+              resolve();
+            };
           });
-          // oxlint-disable-next-line no-await-in-loop -- An invalidated generation must settle before its replacement starts.
           const value = await Promise.race([
-            this.evaluate(entry, context, generation),
+            this.evaluate(entry, controller.signal, load, generation),
             interrupted,
           ]);
           this.signal.throwIfAborted();
-          if (generation !== entry.generation) {
+          if (!value || generation !== entry.generation) {
             continue;
           }
-          for (const dep of entry.dependencies) {
-            if (!used.has(dep)) {
-              dep.parents.delete(entry);
-              entry.dependencies.delete(dep);
-            }
-          }
+          entry.retainDependencies(used, (child) => {
+            this.cache.release(child);
+          });
           entry.cached = read;
           return value;
         } catch (error) {
@@ -420,98 +349,105 @@ export class Runtime {
     const promise = Promise.resolve()
       .then(evaluateGeneration)
       .finally(() => {
+        entry.staged = undefined;
         entry.wake = undefined;
         entry.active = undefined;
-        this.prune();
+        this.cache.release(entry);
       });
-    const read: Read<unknown> = Object.freeze({ ref, promise });
+    const read: Read = { ref, promise };
     entry.active = read;
-    // Suspense may discard a render before any consumer attaches to its promise.
     void promise.catch(() => {});
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The evaluator uses this exact declaration and its typed parser or loader.
-    return read as Read<T>;
+    return read;
   }
 
-  subscribe(ref: Ref, listener: () => void): () => void {
+  subscribe(ref: ResourceRef, listener: () => void): () => void {
     const entry = this.entry(ref);
+    this.cache.subscribe(entry);
     entry.listeners.add(listener);
     return () => {
       entry.listeners.delete(listener);
-      this.prune();
+      this.cache.release(entry);
     };
   }
 
-  async transfer(ref: Ref): Promise<Transfer> {
+  async transfer(ref: ResourceRef): Promise<Transfer> {
     const root = this.entry(ref);
     root.pins++;
     try {
       for (;;) {
         const read = this.prepare(ref);
-        // oxlint-disable-next-line no-await-in-loop -- Snapshot the dependency graph only after the current generation settles.
         await read.promise;
         this.signal.throwIfAborted();
         if (root.cached !== read) {
           continue;
         }
-        const observations: Observation[] = [];
-        const visited = new Set<Entry>();
-        const walk = (entry: Entry) => {
-          if (visited.has(entry)) {
-            return;
-          }
-          visited.add(entry);
-          if (entry.accepted) {
-            observations.push(entry.accepted.wire);
-          } else if (entry.dependencies.size === 0) {
-            throw new Error(
-              "Transfer requires versioned leaf bindings: " + entry.ref.id,
-            );
-          }
-          for (const child of entry.dependencies) {
-            walk(child);
-          }
-        };
-        walk(root);
-        return { root: ref.key, authority: this.authority, observations };
+        const rows = collect(root);
+        const transfer = serialize(ref, rows, this.scopeKey);
+        this.deliveries.set(transfer, new Delivery(rows, read));
+        return transfer;
       }
     } finally {
       root.pins--;
-      this.prune();
+      this.cache.release(root);
     }
   }
 
-  hydrate(ref: Ref, transfer: Transfer): void {
-    if (transfer.authority !== this.authority || transfer.root !== ref.key) {
-      throw new Error("Transfer target mismatch");
+  private delivery(ref: ResourceRef, transfer: Transfer) {
+    if (transfer.scopeKey !== this.scopeKey || transfer.root !== ref.cacheKey) {
+      throw new Error("Server data target mismatch");
     }
-    if (this.deliveries.has(transfer)) {
+    let delivery = this.deliveries.get(transfer);
+    if (!delivery) {
+      delivery = new Delivery(
+        transfer.snapshots.map((row) => this.revisions.fromServer(row)),
+      );
+      this.deliveries.set(transfer, delivery);
+    }
+    return delivery;
+  }
+
+  preview(ref: ResourceRef, transfer: Transfer, hydrating: boolean): Read {
+    const delivery = this.delivery(ref, transfer);
+    if (!hydrating && delivery.delivered) {
+      return this.prepare(ref, true);
+    }
+    const rows: DecodedSnapshot[] = [];
+    let advances = false;
+    for (const row of delivery.rows) {
+      const current = hydrating ? row : this.available(row);
+      if (!current) {
+        return this.prepare(ref, true);
+      }
+      advances ||= current !== this.cache.get(row.ref)?.accepted;
+      rows.push(current);
+    }
+    const entry = this.cache.get(ref);
+    if (!hydrating && !advances && entry?.cached && !entry.failed) {
+      return this.prepare(ref, true);
+    }
+    return delivery.preview(ref, rows, hydrating, this.bindings, this.signal);
+  }
+
+  hydrate(ref: ResourceRef, transfer: Transfer): void {
+    const delivery = this.delivery(ref, transfer);
+    if (delivery.delivered) {
       return;
     }
-    if (
-      transfer.observations.some((wire) => wire.authority !== this.authority)
-    ) {
-      throw new Error("Observation authority mismatch");
+    const accepted = this.plan(delivery.rows);
+    const root = this.entry(ref);
+    this.install(accepted);
+    delivery.commit(root, accepted);
+    for (const entry of accepted.keys()) {
+      entry.pins++;
     }
-    const pinned: Entry[] = [];
     const release = () => {
-      for (const entry of pinned) {
+      for (const entry of accepted.keys()) {
         entry.pins--;
+        this.cache.release(entry);
       }
-      this.prune();
     };
-    try {
-      for (const wire of transfer.observations) {
-        const entry = this.admit(wire);
-        entry.pins++;
-        pinned.push(entry);
-      }
-      const read = this.prepare(ref);
-      this.deliveries.add(transfer);
-      void read.promise.then(release, release);
-    } catch (error) {
-      release();
-      throw error;
-    }
+    const read = this.prepare(ref);
+    void read.promise.then(release, release);
   }
 
   dispose(reason: ScopeUnavailableError = new ScopeUnavailableError()): void {
@@ -519,13 +455,8 @@ export class Runtime {
       return;
     }
     this.controller.abort(reason);
-    for (const entry of this.entries.values()) {
-      entry.wake?.();
-      this.notify(entry);
-    }
-    this.entries.clear();
-    this.floors.clear();
-    this.required.clear();
+    this.cache.clear();
+    this.revisions.clear();
     const errors: unknown[] = [];
     for (const stop of this.cleanups.splice(0)) {
       try {
@@ -538,26 +469,4 @@ export class Runtime {
       throw new AggregateError(errors, "Source cleanup failed");
     }
   }
-}
-
-export const internals: unique symbol = Symbol("async-data.scope");
-export interface Scope {
-  readonly authority: string;
-  readonly [internals]: Runtime;
-  execute<T>(ref: CommandRef<T>): Execution<T>;
-  recover<T>(ref: RecoveryRef<T>): Execution<T>;
-  dispose(): void;
-}
-
-export function createScope(options: ScopeOptions): Scope {
-  const runtime = new Runtime(options);
-  return Object.freeze({
-    authority: runtime.authority,
-    [internals]: runtime,
-    execute: <T>(ref: CommandRef<T>) => runtime.operations.execute(ref),
-    recover: <T>(ref: RecoveryRef<T>) => runtime.operations.recover(ref),
-    dispose: () => {
-      runtime.dispose();
-    },
-  });
 }

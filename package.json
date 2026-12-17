@@ -1,6 +1,6 @@
 {
   "name": "async-data-views",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "sideEffects": false,
   "packageManager": "pnpm@12.20.0",
@@ -22,12 +22,12 @@
     }
   },
   "scripts": {
-    "build": "tsrs -p tsconfig.build.json",
+    "build": "node --input-type=module -e 'import { cpSync, rmSync } from \"node:fs\"; rmSync(\"dist\", { recursive: true, force: true }); cpSync(\"src/handle.d.ts\", \"dist/handle.d.ts\")' && tsrs -p tsconfig.build.json",
     "typecheck": "tsrs --noEmit && tsrs -p test --noEmit",
     "lint": "oxlint --type-aware --deny-warnings src test",
     "format": "tidy up src test package.json tsconfig*.json mise.toml .oxlintrc.json .github/workflows/*.yml",
     "format:check": "tidy check src test package.json tsconfig*.json mise.toml .oxlintrc.json .github/workflows/*.yml",
-    "test": "pnpm build && node --test test/*.test.ts",
+    "test": "pnpm build && node --test test/*.test.ts test/*.test.mjs",
     "check": "hk check --all && pnpm test",
     "prepack": "pnpm build"
   },
@@ -48,9 +48,10 @@
     "oxlint": "1.96.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "tsrs": "7.1.0-beta.tsrs9"
+    "tsrs": "7.1.0-beta.tsrs9",
+    "typescript": "6.0.3"
   },
-  "description": "Keep the current view usable while new data loads, and track whether a write was saved, rejected, or still needs confirmation.",
+  "description": "Revisioned data views and commands for React",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/fli/async-data-views.git"

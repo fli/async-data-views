@@ -1,73 +1,110 @@
-import { canonical, type Immutable, type Parser } from "./identity.js";
-import type { ReadContext, ResourceRef } from "./model.js";
+import type {
+  PaginatedResource,
+  Resource,
+  Exact,
+  KeyResult,
+  Accepts,
+  JsonSchema,
+  JsonValue,
+} from "./contracts.js";
+import { canonical, type Immutable } from "./identity.js";
+import { exact, validateDefinition, type ResourceRef } from "./model.js";
+import {
+  isResource,
+  reference,
+  refOf,
+  registerComposition,
+} from "./resources.js";
 
-export interface WindowData<T> {
-  readonly items: readonly T[];
-  readonly hasMore: boolean;
-}
+type Page<C = unknown> = Resource<
+  string,
+  unknown,
+  unknown,
+  {
+    readonly items: readonly unknown[];
+    readonly nextCursor: C;
+  }
+>;
+type Cursor<R extends Page> = Immutable<Resource.Data<R>["nextCursor"]> | null;
+type Item<R extends Page> = Resource.Data<R>["items"][number];
 
-export const extendWindow: unique symbol = Symbol("extendWindow");
-export interface WindowRef<T> extends ResourceRef<WindowData<T>> {
-  readonly family: string;
-  readonly [extendWindow]: () => WindowRef<T>;
-}
-
-export function forwardWindow<I, C, P, T>(options: {
-  readonly id: string;
-  readonly input: Parser<I>;
-  page(input: I, cursor: C | null): ResourceRef<P>;
-  items(page: Immutable<P>): readonly T[];
-  next(page: Immutable<P>): C | null;
-}) {
-  return function reference(raw: I): WindowRef<T> {
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Canonicalization validates and freezes the plain-data result of this input parser.
-    const input = canonical(options.input.parse(raw)) as I;
-    const family = JSON.stringify([options.id, input]);
-    function withExtent(extent: number): WindowRef<T> {
-      if (!Number.isSafeInteger(extent) || extent < 1) {
-        throw new RangeError("Invalid window extent");
-      }
-      async function compute({ load }: ReadContext): Promise<WindowData<T>> {
-        const items: T[] = [];
-        const visited = new Set<string>();
-        let cursor: C | null = null;
-        for (let index = 0; index < extent; index++) {
-          // oxlint-disable-next-line no-await-in-loop -- Each page supplies the cursor needed to request the next one.
-          const page = await load(options.page(input, cursor));
-          for (const item of options.items(page)) {
-            items.push(item);
-          }
-          cursor = options.next(page);
-          if (cursor === null) {
-            break;
-          }
-          const key = JSON.stringify(canonical(cursor));
-          if (visited.has(key)) {
-            throw new Error("Repeated pagination cursor");
-          }
-          visited.add(key);
-        }
-        return Object.freeze({
-          items: Object.freeze(items),
-          hasMore: cursor !== null,
-        });
-      }
-      return Object.freeze({
-        kind: "resource",
-        id: options.id,
-        input: canonical(input),
-        key: JSON.stringify([options.id, input, extent]),
-        declaration: reference,
-        family,
-        [extendWindow]: () => withExtent(extent + 1),
-        compute,
-        output: {
-          parse(): never {
-            throw new TypeError("Window values must be composed from pages");
-          },
-        },
-      });
+export function definePaginatedResource<
+  const Id extends string,
+  I,
+  R extends Page,
+  const K,
+  A extends object = object,
+>(
+  options: Exact<
+    A,
+    {
+      readonly id: Id;
+      readonly keySchema: JsonSchema<I>;
+      readonly page: R &
+        Page<NoInfer<JsonValue<Resource.Data<R>["nextCursor"]>>> &
+        Accepts<{ key: unknown extends K ? never : K }>;
+      readonly getPageKey: (args: {
+        readonly key: Immutable<NoInfer<I>>;
+        readonly cursor: Cursor<NoInfer<R>>;
+      }) => KeyResult<K, Resource.Key<NoInfer<R>>>;
     }
-    return withExtent(1);
-  };
+  >,
+): PaginatedResource<Id, I, Item<R>> {
+  exact(options, ["id", "keySchema", "page", "getPageKey"]);
+  const { id, keySchema, page, getPageKey } = options;
+  validateDefinition(id, keySchema);
+  if (!isResource(page) || typeof getPageKey !== "function") {
+    throw new TypeError("Invalid paginated resource");
+  }
+  return registerComposition((resource, input) => {
+    const base = reference(resource, id, keySchema, input);
+    const key = base.key as Immutable<I>;
+    function withPages(count: number): ResourceRef {
+      return {
+        ...base,
+        cacheKey: JSON.stringify([id, key, count]),
+        pagination: {
+          queryKey: base.cacheKey,
+          loadMore: () => withPages(count + 1),
+        },
+        async compute(load) {
+          const items: unknown[] = [];
+          const visited = new Set<string>();
+          const cursors = new Set<string>();
+          let cursor: Cursor<R> = null;
+          for (let index = 0; index < count; index++) {
+            const ref = refOf(page, getPageKey({ key, cursor }));
+            if (visited.has(ref.cacheKey)) {
+              throw new Error("Repeated page key");
+            }
+            visited.add(ref.cacheKey);
+            const data = await load(ref);
+            if (
+              typeof data !== "object" ||
+              data === null ||
+              !("items" in data) ||
+              !Array.isArray(data.items) ||
+              !("nextCursor" in data)
+            ) {
+              throw new TypeError("Expected a page with items and nextCursor");
+            }
+            for (const item of data.items) {
+              items.push(item);
+            }
+            cursor = canonical(data.nextCursor) as Cursor<R>;
+            if (cursor === null) {
+              break;
+            }
+            const cursorKey = JSON.stringify(cursor);
+            if (cursors.has(cursorKey)) {
+              throw new Error("Repeated pagination cursor");
+            }
+            cursors.add(cursorKey);
+          }
+          return { items, hasMore: cursor !== null };
+        },
+      };
+    }
+    return withPages(1);
+  });
 }

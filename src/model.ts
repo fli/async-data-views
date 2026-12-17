@@ -1,218 +1,168 @@
-import { batchReads, type BatchBinding } from "./batch.js";
-import {
-  canonical,
-  type Immutable,
-  type Json,
-  type Parser,
-} from "./identity.js";
+import type {
+  Binding,
+  BuildPayload,
+  CallbackResult,
+  Command,
+  CommandOptions,
+  Readable,
+  Resource,
+  ResourceSnapshot,
+  Schema,
+  Synchronous,
+  TargetDefinition,
+  WriteBinding,
+} from "./contracts.js";
+import type { Json } from "./identity.js";
 
-export interface ResourceRef<T> {
-  readonly kind: "resource";
+export type Load = (ref: ResourceRef) => Promise<unknown>;
+
+export interface ResourceRef {
+  readonly resource: Readable;
   readonly id: string;
-  readonly key: string;
-  readonly input: Json;
-  readonly output: Parser<T>;
-  readonly declaration: object;
-  readonly compute?: (context: ReadContext) => Promise<T>;
-  readonly family?: string;
+  readonly key: Json;
+  readonly cacheKey: string;
+  readonly compute?: (load: Load) => Promise<unknown>;
+  readonly pagination?: {
+    readonly queryKey: string;
+    readonly loadMore: () => ResourceRef;
+  };
+}
+
+export interface ReadResult {
+  readonly data: unknown;
+  readonly revision?: string;
+}
+
+export interface Read {
+  readonly ref: ResourceRef;
+  readonly promise: Promise<ReadResult>;
+}
+
+export interface RawSnapshot {
+  readonly ref: ResourceRef;
+  readonly revision: string;
+  readonly rawData: Json;
 }
 
 export interface ReadContext {
+  readonly scopeKey: string;
   readonly signal: AbortSignal;
-  readonly authority: string;
-  load<T>(this: void, ref: ResourceRef<T>): Promise<Immutable<T>>;
+  readonly scopeSignal: AbortSignal;
 }
 
-export interface Read<T> {
-  readonly ref: ResourceRef<T>;
-  readonly promise: Promise<Immutable<T>>;
-}
-
-interface Declaration<I, T> {
+export interface ResourceBinding {
+  readonly type: "resource";
   readonly id: string;
-  readonly input: Parser<I>;
-  readonly output: Parser<T>;
+  readonly resource: Resource;
+  readonly read: (
+    ref: ResourceRef,
+    context: ReadContext,
+  ) => Promise<RawSnapshot>;
+  readonly decode: (rawData: Json) => unknown;
+  readonly compareRevisions: (incoming: string, current: string) => number;
 }
 
-export const fromWire: unique symbol = Symbol("fromWire");
+export type CommandDefinition = CommandOptions<
+  string,
+  TargetDefinition,
+  Json,
+  unknown
+> & { readonly prepare: BuildPayload<TargetDefinition, Json, Json> };
 
-export interface Resource<I, T> extends Declaration<I, T> {
-  readonly kind: "resource";
-  (input: I): ResourceRef<T>;
-  readonly [fromWire]: (input: unknown) => ResourceRef<T>;
-}
-
-export function resource<I, T>(options: Declaration<I, T>): Resource<I, T> {
-  function reference(input: unknown): ResourceRef<T> {
-    const normalized = canonical(options.input.parse(input));
-    return Object.freeze({
-      kind: "resource",
-      id: options.id,
-      input: normalized,
-      key: JSON.stringify([options.id, normalized]),
-      output: options.output,
-      declaration: reference,
-    });
-  }
-  return Object.freeze(
-    Object.assign(reference, options, {
-      kind: "resource" as const,
-      [fromWire]: reference,
-    }),
-  );
-}
-
-export interface Observation {
-  readonly authority: string;
+export interface CommandBinding extends WriteBinding<Command> {
+  readonly type: "command";
   readonly id: string;
-  readonly input: Json;
-  readonly revision: string;
-  readonly value: unknown;
+  readonly command: Command;
 }
 
-export interface Transfer {
-  readonly authority: string;
-  readonly root: string;
-  readonly observations: readonly Observation[];
-}
+export type Handler = ResourceBinding | CommandBinding;
 
-export type SourceEvent =
-  | { readonly kind: "observation"; readonly observation: Observation }
-  | {
-      readonly kind: "invalidate";
-      readonly refs: readonly ResourceRef<unknown>[];
+const bindings = new WeakMap<Binding, Handler>();
+const snapshots = new WeakMap<ResourceSnapshot, RawSnapshot>();
+const registeredSchemas = new WeakSet<Schema<unknown>>();
+
+export function synchronous<T>(value: T): T {
+  if (
+    value !== null &&
+    (typeof value === "object" || typeof value === "function") &&
+    "then" in value &&
+    typeof value.then === "function"
+  ) {
+    if (value instanceof Promise) {
+      void value.catch(() => {});
     }
-  | {
-      readonly kind: "require";
-      readonly ref: ResourceRef<unknown>;
-      readonly revision: string;
+    throw new TypeError("Expected a synchronous result");
+  }
+  return value;
+}
+
+export function defineSchema<const T>(parser: {
+  readonly parse: (value: unknown) => CallbackResult<T, Synchronous<T>>;
+}): Schema<Schema.Result<T>> {
+  const { parse } = parser;
+  if (typeof parse !== "function") {
+    throw new TypeError("Expected a parse method");
+  }
+  const schema = Object.freeze({
+    parse: (value: unknown) => synchronous(parse.call(parser, value)),
+  }) as Schema<Schema.Result<T>>;
+  registeredSchemas.add(schema);
+  return schema;
+}
+
+export function validateDefinition(
+  id: string,
+  ...schemas: readonly Schema<unknown>[]
+): void {
+  if (
+    typeof id !== "string" ||
+    !id ||
+    schemas.some((schema) => !registeredSchemas.has(schema))
+  ) {
+    throw new TypeError("Expected a nonempty id and schemas from defineSchema");
+  }
+}
+
+export function exact(options: object, fields: readonly string[]): void {
+  for (const key of Object.keys(options)) {
+    if (!fields.includes(key)) {
+      throw new TypeError("Unexpected option: " + key);
     }
-  | { readonly kind: "resync" }
-  | { readonly kind: "unavailable" };
-
-export type ChangeSource = (
-  emit: (event: SourceEvent) => void,
-  authority: string,
-) => () => void;
-
-export interface CommandRef<T> {
-  readonly kind: "command";
-  readonly id: string;
-  readonly input: Json;
-  readonly output: Parser<T>;
-  readonly declaration: object;
-  readonly affects: readonly ResourceRef<unknown>[];
-}
-
-export interface Command<I, T> extends Declaration<I, T> {
-  readonly kind: "command";
-  (input: I): CommandRef<T>;
-}
-
-export function command<I, T>(
-  options: Declaration<I, T> & {
-    affects(input: I): readonly ResourceRef<unknown>[];
-  },
-): Command<I, T> {
-  function reference(raw: I): CommandRef<T> {
-    const input = options.input.parse(raw);
-    return Object.freeze({
-      kind: "command",
-      id: options.id,
-      input: canonical(input),
-      output: options.output,
-      declaration: reference,
-      affects: Object.freeze([...options.affects(input)]),
-    });
   }
-  return Object.freeze(
-    Object.assign(reference, options, { kind: "command" as const }),
-  );
 }
 
-export type Reply<T> = (
-  | { readonly kind: "committed"; readonly value: T }
-  | { readonly kind: "committed-unusable"; readonly reason: unknown }
-  | { readonly kind: "rejected"; readonly reason: unknown }
-  | { readonly kind: "unknown"; readonly reason: unknown }
-) & { readonly observations?: readonly Observation[] };
-
-export interface OperationContext {
-  readonly operationId: string;
-  readonly authority: string;
-  readonly signal: AbortSignal;
+export function lookup<K extends object, V extends object>(
+  registry: WeakMap<K, V>,
+  handle: K,
+): V {
+  const value = registry.get(handle);
+  if (!value) {
+    throw new TypeError("Unrecognized handle");
+  }
+  return value;
 }
 
-export interface CommandHandler<I, T> {
-  execute(this: void, input: I, context: OperationContext): Promise<Reply<T>>;
-  recover?(this: void, input: I, context: OperationContext): Promise<Reply<T>>;
+export function register<K extends object, V extends object>(
+  registry: WeakMap<K, V>,
+  value: V,
+): K {
+  const handle = Object.freeze({}) as K;
+  registry.set(handle, value);
+  return handle;
 }
 
-export interface AuthorityBinding<I, T> {
-  read(input: I, context: ReadContext): Promise<{ revision: string; value: T }>;
-  compare(incoming: string, current: string): number;
+export function createBinding(handler: Handler): Binding {
+  return register(bindings, handler);
 }
 
-export type Loader<I, T> = (input: I, context: ReadContext) => T | Promise<T>;
-type BoundResource = Declaration<unknown, unknown> & {
-  readonly kind: "resource";
-  readonly [fromWire]: (input: unknown) => ResourceRef<unknown>;
-};
-type BoundCommand = Declaration<unknown, unknown> & {
-  readonly kind: "command";
-};
+export function handlerOf(binding: Binding): Handler {
+  return lookup(bindings, binding);
+}
 
-export type Binding =
-  | {
-      readonly kind: "computed";
-      readonly definition: BoundResource;
-      readonly load: Loader<never, unknown>;
-    }
-  | {
-      readonly kind: "authority";
-      readonly definition: BoundResource;
-      readonly handler: AuthorityBinding<never, unknown>;
-    }
-  | {
-      readonly kind: "command";
-      readonly definition: BoundCommand;
-      readonly handler: CommandHandler<never, unknown>;
-    };
+export function storeSnapshot(row: RawSnapshot): ResourceSnapshot {
+  return register(snapshots, row);
+}
 
-export function bind<I, T>(
-  def: Resource<I, T>,
-  handler:
-    | Loader<NoInfer<I>, NoInfer<T>>
-    | AuthorityBinding<NoInfer<I>, NoInfer<T>>
-    | BatchBinding<NoInfer<I>, NoInfer<T>>,
-): Binding;
-export function bind<I, T>(
-  def: Command<I, T>,
-  handler: CommandHandler<NoInfer<I>, NoInfer<T>>,
-): Binding;
-export function bind(
-  def: BoundResource | BoundCommand,
-  handler:
-    | Loader<never, unknown>
-    | AuthorityBinding<never, unknown>
-    | BatchBinding<never, unknown>
-    | CommandHandler<never, unknown>,
-): Binding {
-  if (def.kind === "resource" && typeof handler === "function") {
-    return { kind: "computed", definition: def, load: handler };
-  }
-  if (def.kind === "resource" && "read" in handler) {
-    return { kind: "authority", definition: def, handler };
-  }
-  if (def.kind === "resource" && "readMany" in handler) {
-    return {
-      kind: "authority",
-      definition: def,
-      handler: batchReads((input) => def[fromWire](input).key, handler),
-    };
-  }
-  if (def.kind === "command" && "execute" in handler) {
-    return { kind: "command", definition: def, handler };
-  }
-  throw new TypeError("Binding does not match declaration");
+export function snapshotOf(snapshot: ResourceSnapshot): RawSnapshot {
+  return lookup(snapshots, snapshot);
 }

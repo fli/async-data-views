@@ -1,79 +1,98 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createElement, useLayoutEffect } from "react";
 import {
-  bind,
-  command,
   createScope,
-  type CommandHandler,
-  type Execution,
-  type Reply,
+  defineCommand,
+  executeCommand,
+  recoverOperation,
+  type CommandOperation,
+  type CommandResponse,
+  type ConfirmedTarget,
+  type ViewSnapshot,
 } from "async-data-views";
-import { number, record, required, string, tick } from "./fixtures.ts";
+import { useResourceView, useViewSnapshot } from "async-data-views/react";
+import { render } from "./dom.ts";
+import { number, required, string, tick, Slot } from "./fixtures.ts";
+import { label, bindLabel, labelSnapshot } from "./label.ts";
 
 interface Move {
   readonly lessonId: string;
   readonly moduleId: string;
   readonly expectedRevision: number;
 }
-
-const moveLesson = command({
+const moveLesson = defineCommand({
   id: "outline.moveLesson",
-  input: {
-    parse(value: unknown): Move {
-      const move = record(value);
-      return {
-        lessonId: string.parse(move["lessonId"]),
-        moduleId: string.parse(move["moduleId"]),
-        expectedRevision: number.parse(move["expectedRevision"]),
-      };
-    },
-  },
-  output: number,
-  affects: () => [],
-});
+  target: label,
+  inputSchema: string,
+  outputSchema: number,
+}).prepare(({ target, input }) => ({
+  lessonId: target.key,
+  moduleId: input,
+  expectedRevision: Number(target.revision),
+}));
 
-function lessonRow(handler: CommandHandler<Move, number>) {
+type Target = ViewSnapshot<typeof label> | ConfirmedTarget<typeof moveLesson>;
+type Send = (request: {
+  readonly payload: Move;
+  readonly operationId: string;
+}) => Promise<CommandResponse<number>>;
+
+async function lessonRow(handler: {
+  readonly execute: Send;
+  readonly recover: Send;
+}) {
   const scope = createScope({
-    authority: "course-editor",
-    bindings: [bind(moveLesson, handler)],
+    scopeKey: "course-editor",
+    bindings: [bindLabel(async () => "A"), moveLesson.bind(handler)],
   });
+  const mounted = new Slot<ViewSnapshot<typeof label>>();
+  function Lesson() {
+    const view = useResourceView({ scope, resource: label, key: "intro" });
+    const snapshot = useViewSnapshot({ view });
+    useLayoutEffect(() => {
+      mounted.current = snapshot;
+    });
+    return snapshot.data;
+  }
+  await render(createElement(Lesson));
   const pending: string[] = [];
-  let confirmedModule = "A";
+  let confirmed: Target = mounted.current;
   let previousSave = Promise.resolve(1);
   let retry: (() => void) | undefined;
-
-  async function confirm(execution: Execution<number>): Promise<number> {
-    const outcome = await execution.result;
-    if (outcome.kind === "committed") {
-      return outcome.value;
+  async function confirm(
+    operation: CommandOperation<typeof moveLesson>,
+  ): Promise<number> {
+    const result = await operation;
+    if (result.status === "committed" && result.confirmedTarget) {
+      confirmed = result.confirmedTarget;
+      return result.output;
     }
-    if (outcome.kind === "unknown" && outcome.recovery) {
+    if (result.status === "unknown" && result.recoveryToken) {
       const retryClick = Promise.withResolvers<void>();
       retry = retryClick.resolve;
       await retryClick.promise;
       retry = undefined;
-      return confirm(scope.recover(outcome.recovery));
+      return confirm(recoverOperation({ recoveryToken: result.recoveryToken }));
     }
-    throw new Error("Outline needs attention", { cause: outcome });
+    throw new Error("Outline needs attention", { cause: result });
   }
-
   return {
     get visibleModule() {
-      return pending.at(-1) ?? confirmedModule;
+      return pending.at(-1) ?? confirmed.data;
     },
     get retryEarlierMove() {
       return retry;
     },
     drop(moduleId: string) {
       pending.push(moduleId);
-      previousSave = previousSave.then(async (expectedRevision) => {
-        const move = moveLesson({
-          lessonId: "intro",
-          moduleId,
-          expectedRevision,
+      previousSave = previousSave.then(async () => {
+        const operation = executeCommand({
+          command: moveLesson,
+          target: confirmed,
+          input: moduleId,
         });
-        const revision = await confirm(scope.execute(move));
-        confirmedModule = moduleId;
+        const revision = await confirm(operation);
         pending.shift();
         return revision;
       });
@@ -85,32 +104,58 @@ function lessonRow(handler: CommandHandler<Move, number>) {
   };
 }
 
-void test("a second drop stays visible and queued while the first move is recovered", async (t) => {
+function moveServer() {
   const requests: { operationId: string; move: Move }[] = [];
   const receipts = new Map<string, number>();
   let savedLesson = { moduleId: "A", revision: 1 };
-  function apply(move: Move, operationId: string): Reply<number> {
+  function apply(move: Move, operationId: string): CommandResponse<number> {
     requests.push({ operationId, move });
     const saved = receipts.get(operationId);
     if (saved !== undefined) {
-      return { kind: "committed", value: saved };
+      return {
+        status: "committed",
+        output: saved,
+        snapshots: [labelSnapshot(move.lessonId, saved, move.moduleId)],
+      };
     }
     if (move.expectedRevision !== savedLesson.revision) {
-      return { kind: "rejected", reason: "Stale outline revision" };
+      return {
+        status: "rejected",
+        reason: "Stale outline revision",
+        snapshots: [],
+      };
     }
     savedLesson = {
       moduleId: move.moduleId,
       revision: savedLesson.revision + 1,
     };
     receipts.set(operationId, savedLesson.revision);
-    return { kind: "committed", value: savedLesson.revision };
+    return {
+      status: "committed",
+      output: savedLesson.revision,
+      snapshots: [
+        labelSnapshot(move.lessonId, savedLesson.revision, move.moduleId),
+      ],
+    };
   }
 
+  return {
+    requests,
+    apply,
+    get lesson() {
+      return savedLesson;
+    },
+  };
+}
+
+void test("a second drop stays visible and queued while the first move is recovered", async (t) => {
+  const server = moveServer();
+  const { requests, apply } = server;
   const firstReply = Promise.withResolvers<never>();
   const recoveryReply = Promise.withResolvers<void>();
   const secondReply = Promise.withResolvers<void>();
-  const row = lessonRow({
-    async execute(move, { operationId }) {
+  const row = await lessonRow({
+    async execute({ payload: move, operationId }) {
       const reply = apply(move, operationId);
       if (move.moduleId === "B") {
         return firstReply.promise;
@@ -118,7 +163,7 @@ void test("a second drop stays visible and queued while the first move is recove
       await secondReply.promise;
       return reply;
     },
-    async recover(move, { operationId }) {
+    async recover({ payload: move, operationId }) {
       const reply = apply(move, operationId);
       await recoveryReply.promise;
       return reply;
@@ -135,10 +180,11 @@ void test("a second drop stays visible and queued while the first move is recove
     moduleId: "B",
     expectedRevision: 1,
   });
-  assert.deepEqual(savedLesson, { moduleId: "B", revision: 2 });
+  assert.deepEqual(server.lesson, { moduleId: "B", revision: 2 });
 
   const secondSave = row.drop("C");
   assert.equal(row.visibleModule, "C");
+  await render(null);
   firstReply.reject(new Error("Reply lost after commit"));
   await tick();
   assert.equal(requests.length, 1);
@@ -147,7 +193,7 @@ void test("a second drop stays visible and queued while the first move is recove
   required(row.retryEarlierMove)();
   await tick();
   assert.deepEqual(requests, [first, first]);
-  assert.deepEqual(savedLesson, { moduleId: "B", revision: 2 });
+  assert.deepEqual(server.lesson, { moduleId: "B", revision: 2 });
   assert.equal(row.visibleModule, "C");
 
   recoveryReply.resolve();
@@ -166,5 +212,5 @@ void test("a second drop stays visible and queued while the first move is recove
   secondReply.resolve();
   assert.equal(await secondSave, 3);
   assert.equal(row.visibleModule, "C");
-  assert.deepEqual(savedLesson, { moduleId: "C", revision: 3 });
+  assert.deepEqual(server.lesson, { moduleId: "C", revision: 3 });
 });
