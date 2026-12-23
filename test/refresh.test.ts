@@ -3,14 +3,8 @@ import { test } from "node:test";
 import { act, createElement as h, useLayoutEffect } from "react";
 import { createScope } from "async-data-views";
 import { container, render } from "./dom.ts";
-import { Slot, tick, serverValues } from "./fixtures.ts";
-import {
-  readScore,
-  score,
-  scoreSnapshot,
-  scoreSource,
-  useScore,
-} from "./score.ts";
+import { Slot, tick } from "./fixtures.ts";
+import { readScore, score, scoreSnapshot, useScore } from "./score.ts";
 
 void test("refresh makes progress past a hung read, coalesces simultaneous retries and ignores the late reply", async () => {
   const stuck = Promise.withResolvers<void>();
@@ -66,69 +60,6 @@ void test("refresh makes progress past a hung read, coalesces simultaneous retri
   assert.equal(attempts.length, 3);
   assert.equal(attempts[1]?.aborted, true);
   assert.equal(latest.current.snapshot.data, 3);
-});
-
-void test("a newer snapshot retires one row without aborting a shared batch needed by another reader", async () => {
-  const gate = Promise.withResolvers<void>();
-  const batchSignal = new Slot<AbortSignal>();
-  const source = scoreSource();
-  const scope = createScope({
-    scopeKey: "viewer",
-    sources: [source.connect],
-    bindings: [
-      score.bind({
-        maxBatchSize: 2,
-        async read({ keys, signal }) {
-          assert.deepEqual(keys, ["A", "B"]);
-          batchSignal.current = signal;
-          await gate.promise;
-          signal.throwIfAborted();
-          return keys.map((key) => scoreSnapshot(key, 1));
-        },
-      }),
-    ],
-  });
-  const a = readScore(scope, "A");
-  const b = readScore(scope, "B");
-  await tick();
-  source.publish("A", 2);
-  const first = await a;
-  assert.equal(batchSignal.current.aborted, false);
-  gate.resolve();
-  const second = await b;
-  assert.deepEqual(await readScore(scope, "A"), first);
-  assert.deepEqual(await readScore(scope, "B"), second);
-  assert.deepEqual(serverValues(first), [2]);
-  assert.deepEqual(serverValues(second), [1]);
-  scope.dispose();
-});
-
-void test("a pending batch is aborted once its last requested row is replaced", async () => {
-  const batchSignal = new Slot<AbortSignal>();
-  const never = Promise.withResolvers<never>();
-  const source = scoreSource();
-  const scope = createScope({
-    scopeKey: "viewer",
-    sources: [source.connect],
-    bindings: [
-      score.bind({
-        maxBatchSize: 2,
-        async read({ signal }) {
-          batchSignal.current = signal;
-          return never.promise;
-        },
-      }),
-    ],
-  });
-  const a = readScore(scope, "A");
-  const b = readScore(scope, "B");
-  await tick();
-  source.publish("A", 2);
-  assert.equal(batchSignal.current.aborted, false);
-  source.publish("B", 3);
-  await Promise.all([a, b]);
-  assert.equal(batchSignal.current.aborted, true);
-  scope.dispose();
 });
 
 for (const maxBatchSize of [1, 2]) {

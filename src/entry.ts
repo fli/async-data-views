@@ -9,7 +9,6 @@ import type {
 import type { DecodedSnapshot } from "./observations.js";
 
 export class Entry {
-  generation = 0;
   failed = false;
   pins = 0;
   wake: (() => void) | undefined;

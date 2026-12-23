@@ -17,6 +17,10 @@ import { render, container } from "./dom.ts";
 import { Slot, tick, string, compare, serverValues } from "./fixtures.ts";
 import { page, pages } from "./pages.ts";
 
+function pageSnapshot(key: string, revision: string, rawData = key) {
+  return createResourceSnapshot({ resource: page, key, revision, rawData });
+}
+
 void test("an empty transferred page can continue at cursor zero without another first-page read", async () => {
   const results = defineResource({
     id: "results.page",
@@ -94,14 +98,7 @@ void test("a retained load-more request cannot advance another query", async () 
           if (key === "B2") {
             await gate.promise;
           }
-          return [
-            createResourceSnapshot({
-              resource: page,
-              key,
-              rawData: key,
-              revision: "1",
-            }),
-          ];
+          return [pageSnapshot(key, "1")];
         },
       }),
     ],
@@ -215,3 +212,82 @@ for (const repeated of ["cursor", "key"]) {
     scope.dispose();
   });
 }
+
+void test("a newer first page can end a refresh while the obsolete second page is hung", async (t) => {
+  const stuck = Promise.withResolvers<void>();
+  const publishEnd = new Slot<() => void>();
+  const calls: string[] = [];
+  const scope = createScope({
+    scopeKey: "viewer",
+    sources: [
+      ({ publish }) => {
+        publishEnd.current = () => {
+          publish(pageSnapshot("A1", "3", "last"));
+        };
+        return () => {};
+      },
+    ],
+    bindings: [
+      page.bind({
+        maxBatchSize: 1,
+        async read({ keys: [key] }) {
+          calls.push(key);
+          const revision = calls.length <= 2 ? "1" : "2";
+          if (key === "A2" && revision === "2") {
+            await stuck.promise;
+          }
+          return [pageSnapshot(key, revision)];
+        },
+      }),
+    ],
+  });
+  t.after(() => {
+    scope.dispose();
+  });
+  const latest = new Slot<ResourceView<typeof pages>>();
+  function List() {
+    const view = useResourceView({ scope, resource: pages, key: "A" });
+    const { data } = useViewSnapshot({ view });
+    useLayoutEffect(() => {
+      latest.current = view;
+    });
+    return data.items.join(",");
+  }
+  await render(h(List));
+  const first = latest.current;
+  assert.ok(first.canLoadMore);
+  await act(async () => {
+    await first.update({ type: "load-more" });
+  });
+  assert.equal(container.textContent, "A1,A2");
+  const completed: string[] = [];
+  await act(async () => {
+    void latest.current.update({ type: "refresh" }).then(({ status }) => {
+      completed.push(status);
+    });
+    await tick();
+  });
+  assert.deepEqual(calls, ["A1", "A2", "A1", "A2"]);
+  assert.deepEqual(completed, []);
+  // Observe rejection immediately if an earlier assertion forces disposal.
+  const independent = Promise.allSettled([
+    readForClient({ scope, resource: page, key: "A2" }),
+  ]);
+  await act(async () => {
+    publishEnd.current();
+    await tick();
+  });
+  assert.deepEqual([...completed], ["scheduled"]);
+  assert.equal(container.textContent, "last");
+  await act(async () => {
+    stuck.resolve();
+    await tick();
+  });
+  const [reader] = await independent;
+  assert.equal(reader.status, "fulfilled");
+  assert.deepEqual(serverValues(reader.value), ["A2"]);
+  assert.deepEqual(calls, ["A1", "A2", "A1", "A2"]);
+  assert.equal(container.textContent, "last");
+  assert.equal(latest.current.canLoadMore, false);
+  await render(null);
+});

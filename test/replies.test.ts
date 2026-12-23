@@ -352,3 +352,75 @@ void test("conflicting rows at the same revision cannot change the floor or evic
   assert.deepEqual(serverValues(await readScore(scope, "A")), [1]);
   assert.deepEqual(reads, ["B", "A", "A"]);
 });
+
+for (const malformed of [false, true]) {
+  void test(
+    "a commit with " +
+      (malformed ? "malformed" : "missing") +
+      " target data retires an already pending refresh",
+    async (t) => {
+      const hung = Promise.withResolvers<void>();
+      const attempts: AbortSignal[] = [];
+      const source = scoreSource();
+      const scope = createScope({
+        scopeKey: "viewer",
+        sources: [source.connect],
+        bindings: [
+          score.bind({
+            maxBatchSize: 1,
+            async read({ keys: [key], signal }) {
+              attempts.push(signal);
+              if (attempts.length === 2) {
+                // Abort listeners run synchronously and can bring newer evidence.
+                signal.addEventListener("abort", () => {
+                  source.publish("B", 3);
+                });
+                await hung.promise;
+                return [scoreSnapshot(key, 99)];
+              }
+              return [scoreSnapshot(key, attempts.length)];
+            },
+          }),
+          change.bind({
+            async execute() {
+              return {
+                status: "committed",
+                output: 2,
+                snapshots: malformed
+                  ? [scoreSnapshot("A", 2, 1.5)]
+                  : [scoreSnapshot("B", 2)],
+              };
+            },
+          }),
+        ],
+      });
+      t.after(() => {
+        scope.dispose();
+      });
+      const editor = await mount(scope);
+      await act(async () => {
+        void editor.current.view.update({ type: "refresh" });
+        await tick();
+      });
+      assert.equal(attempts.length, 2);
+      await act(async () => {
+        const result = await editor.save(2);
+        assert.equal(
+          result.status,
+          malformed ? "committed-with-unusable-response" : "committed",
+        );
+        await tick();
+      });
+      assert.equal(attempts[1]?.aborted, true);
+      assert.equal(attempts.length, 3);
+      assert.equal(container.textContent, "3");
+      assert.deepEqual(serverValues(await readScore(scope, "B")), [3]);
+      await act(async () => {
+        hung.resolve();
+        await tick();
+      });
+      assert.deepEqual(serverValues(await readScore(scope, "A")), [3]);
+      await render(null);
+    },
+  );
+}

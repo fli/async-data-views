@@ -1,6 +1,6 @@
 {
   "name": "async-data-views",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "sideEffects": false,
   "packageManager": "pnpm@12.20.0",
@@ -28,6 +28,7 @@
     "format": "tidy up src test package.json tsconfig*.json mise.toml .oxlintrc.json .github/workflows/*.yml",
     "format:check": "tidy check src test package.json tsconfig*.json mise.toml .oxlintrc.json .github/workflows/*.yml",
     "test": "pnpm build && node --test test/*.test.ts test/*.test.mjs",
+    "verify": "pnpm build && node --test test/verification.test.ts test/mutations.test.ts test/queue.test.ts test/ownership.test.ts test/lifetime.test.ts test/replies.test.ts test/refresh.test.ts test/pages.test.ts test/transfer.test.ts",
     "check": "hk check --all && pnpm test",
     "prepack": "pnpm build"
   },
@@ -44,10 +45,12 @@
     "@types/node": "26.6.11",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "fast-check": "5.0.1",
     "jsdom": "31.0.1",
     "oxlint": "1.96.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "tla-ts": "0.0.24",
     "tsrs": "7.1.0-beta.tsrs9",
     "typescript": "6.0.3"
   },

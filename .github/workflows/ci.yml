@@ -18,8 +18,7 @@ jobs:
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
       - run: pnpm install --frozen-lockfile
       - run: hk check --all
-      - if: github.event_name != 'pull_request'
-        run: pnpm test
+      - run: pnpm test
       - if: github.event_name != 'pull_request'
         run: |
           pnpm pack --pack-destination "$RUNNER_TEMP"

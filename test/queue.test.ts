@@ -110,7 +110,8 @@ void test("two queued drops share one command shape while a lost response reuses
   await tick();
   assert.equal(calls.length, 2);
   assert.equal(original.id, required(calls[1]).id);
-  assert.equal(original.payload, required(calls[1]).payload);
+  assert.deepEqual(original.payload, required(calls[1]).payload);
+  assert.ok(Object.isFrozen(required(calls[1]).payload));
   assert.ok(Object.isFrozen(original.payload));
   recovered.resolve({
     status: "committed",
@@ -211,7 +212,12 @@ void test("a newer background version cannot become an implicit base for the que
 
 void test("a second lost reply keeps one token and never replays execution", async () => {
   let executions = 0;
-  const attempts: unknown[] = [];
+  const attempts: {
+    operationId: string;
+    scopeKey: string;
+    payload: unknown;
+    signal: AbortSignal;
+  }[] = [];
   const scope = createScope({
     scopeKey: "viewer",
     bindings: [
@@ -230,11 +236,14 @@ void test("a second lost reply keeps one token and never replays execution", asy
       }),
     ],
   });
-  const request = await executeCommand({
+  const input = { title: "course" };
+  const dispatched = executeCommand({
     command: createCourse,
     target: scope,
-    input: { title: "course" },
+    input,
   });
+  input.title = "later edit";
+  const request = await dispatched;
   assert.equal(request.status, "unknown");
   assert.ok(request.recoveryToken);
   const { recoveryToken } = request;
@@ -254,8 +263,14 @@ void test("a second lost reply keeps one token and never replays execution", asy
   assert.equal(recoverOperation({ recoveryToken }), confirmed);
   assert.equal(executions, 1);
   assert.equal(attempts.length, 3);
-  assert.equal(attempts[0], attempts[1]);
-  assert.equal(attempts[1], attempts[2]);
+  const { signal } = required(attempts[0]);
+  for (const attempt of attempts) {
+    assert.equal(attempt.operationId, request.operationId);
+    assert.equal(attempt.scopeKey, "viewer");
+    assert.equal(attempt.signal, signal);
+    assert.deepEqual(attempt.payload, { title: "course" });
+    assert.ok(Object.isFrozen(attempt.payload));
+  }
   scope.dispose();
   assert.deepEqual(await recoverOperation({ recoveryToken }), {
     status: "not-started",

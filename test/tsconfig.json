@@ -15,5 +15,5 @@
     "allowJs": true,
     "jsx": "react-jsx"
   },
-  "include": ["*.ts", "*.tsx", "*.mjs"]
+  "include": ["*.ts", "*.tsx", "*.mjs", "verification/*.ts"]
 }

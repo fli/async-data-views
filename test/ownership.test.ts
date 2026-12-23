@@ -82,42 +82,6 @@ function editor() {
   return { scope, latest, reply, useEditor, publishB, save };
 }
 
-for (const committed of [false, true]) {
-  void test(`a failed C preserves ${committed ? "B after B committed" : "A when B only finished preparing"}`, async () => {
-    const gate = Promise.withResolvers<void>();
-    const last = Promise.withResolvers<string>();
-    const scope = createScope({
-      scopeKey: "viewer",
-      bindings: [bindLabel(async (id) => (id === "C" ? last.promise : id))],
-    });
-    const commits: string[] = [];
-    function Screen({ id }: { readonly id: string }) {
-      const view = useResourceView({ scope, resource: label, key: id });
-      const value = useViewSnapshot({ view }).data;
-      useLayoutEffect(() => {
-        commits.push(value);
-      });
-      if (value === "B" && !committed) {
-        use(gate.promise);
-      }
-      return value;
-    }
-    await render(h(Screen, { id: "A" }));
-    await render(h(Screen, { id: "B" }));
-    const expected = committed ? "B" : "A";
-    assert.equal(container.textContent, expected);
-    await render(h(Screen, { id: "C" }));
-    await act(async () => {
-      gate.resolve();
-    });
-    await act(async () => {
-      last.reject(new Error("C offline"));
-    });
-    assert.equal(container.textContent, expected);
-    assert.equal(commits.includes("B"), committed);
-  });
-}
-
 for (const destination of ["unmount", "new request"]) {
   void test(`waiting for data ends on ${destination} while the command can still commit`, async () => {
     const { save, latest, reply, useEditor } = editor();

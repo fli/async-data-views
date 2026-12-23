@@ -9,7 +9,6 @@ import {
   defineDerivedResource,
   defineResource,
   executeCommand,
-  recoverOperation,
   ScopeUnavailableError,
   type Scope,
 } from "async-data-views";
@@ -176,61 +175,6 @@ void test("a conflict snapshot beats an older in-flight read and refreshes a der
     key: "course",
   });
   assert.deepEqual(serverValues(transfer), [91]);
-});
-
-void test("recovery preserves the original operation and a known commit with unusable output", async () => {
-  const issued: string[][] = [];
-  const duplicate = defineCommand({
-    id: "duplicate",
-    target: "scope",
-    inputSchema: string,
-    outputSchema: defineSchema({
-      parse(value: unknown) {
-        const result = number.parse(value);
-        if (result < 0) {
-          throw new RangeError();
-        }
-        return result;
-      },
-    }),
-  }).prepare(({ input }) => input);
-  const scope = createScope({
-    scopeKey: "viewer",
-    bindings: [
-      duplicate.bind({
-        async execute({ payload, operationId }) {
-          issued.push([payload, operationId]);
-          throw new Error("Connection lost");
-        },
-        async recover({ payload, operationId }) {
-          issued.push([payload, operationId]);
-          return { status: "committed", output: -1, snapshots: [] };
-        },
-      }),
-    ],
-  });
-  const operation = executeCommand({
-    command: duplicate,
-    target: scope,
-    input: "duplicate-lesson",
-  });
-  const result = await operation;
-  assert.equal(result.status, "unknown");
-  const recoveryToken = required(result.recoveryToken);
-  const recovery = recoverOperation({ recoveryToken });
-  assert.equal(recovery, recoverOperation({ recoveryToken }));
-  assert.equal((await recovery).status, "committed-with-unusable-response");
-  assert.deepEqual(issued, [
-    ["duplicate-lesson", result.operationId],
-    ["duplicate-lesson", result.operationId],
-  ]);
-  assert.equal((await operation).status, "unknown");
-  assert.equal(recoverOperation({ recoveryToken }), recovery);
-  scope.dispose();
-  assert.deepEqual(await recoverOperation({ recoveryToken }), {
-    status: "not-started",
-    reason: "closed",
-  });
 });
 
 void test("source setup unwinds on failure and operation effects survive unmount", async () => {

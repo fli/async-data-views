@@ -49,6 +49,14 @@ export function runtimeOf(scope: Scope): Runtime {
   return lookup(scopes, scope);
 }
 
+// A parent can be blocked on a dependency it no longer needs. Wake every
+// invalidated evaluation, after installation since abort handlers can publish.
+function wakeInvalidated(dirty: ReadonlySet<Entry>) {
+  for (const entry of dirty) {
+    entry.wake?.();
+  }
+}
+
 export class Runtime {
   readonly scopeKey: string;
   private readonly controller = new AbortController();
@@ -128,11 +136,7 @@ export class Runtime {
       return;
     }
     visited.add(entry);
-    entry.generation++;
-    if (entry.staged) {
-      entry.staged = undefined;
-      entry.wake?.();
-    }
+    entry.staged = undefined;
     entry.failed = false;
     entry.cached = undefined;
     this.notify(entry);
@@ -151,15 +155,13 @@ export class Runtime {
       seen.add(entry);
       if (!onlyFailures || entry.failed) {
         this.dirty(entry, dirty);
-        if (!onlyFailures) {
-          entry.wake?.();
-        }
       }
       for (const child of entry.dependencies) {
         visit(child);
       }
     };
     visit(this.entry(ref));
+    wakeInvalidated(dirty);
   }
 
   private available(row: DecodedSnapshot, previous?: DecodedSnapshot) {
@@ -183,28 +185,24 @@ export class Runtime {
     );
   }
 
-  private install(accepted: ReadonlyMap<Entry, DecodedSnapshot>) {
+  private install(
+    accepted: ReadonlyMap<Entry, DecodedSnapshot>,
+    invalidated?: Entry,
+  ) {
     const dirty = new Set<Entry>();
-    for (const [entry, item] of accepted) {
-      if (entry.accepted !== item) {
-        this.dirty(entry, dirty);
-      }
+    if (invalidated) {
+      this.dirty(invalidated, dirty);
     }
-    const superseded = new Set<() => void>();
     for (const [entry, item] of accepted) {
-      if (entry.cached && entry.accepted === item) {
+      if (entry.accepted === item) {
         continue;
       }
+      this.dirty(entry, dirty);
       this.revisions.record(item);
       entry.accepted = item;
       entry.cached = readSnapshot(item);
-      if (entry.wake) {
-        superseded.add(entry.wake);
-      }
     }
-    for (const wake of superseded) {
-      wake();
-    }
+    wakeInvalidated(dirty);
   }
 
   applySnapshots(
@@ -219,21 +217,16 @@ export class Runtime {
       accepted = this.plan(rows);
     } catch (error) {
       if (entry) {
-        this.dirty(entry, new Set());
+        this.install(new Map(), entry);
       }
       throw error;
     }
-    if (
-      entry &&
-      !accepted.has(entry) &&
-      !(
-        entry.active &&
-        rows.some((row) => row.ref.cacheKey === entry.ref.cacheKey)
-      )
-    ) {
-      this.dirty(entry, new Set());
-    }
-    this.install(accepted);
+    const covered =
+      !entry ||
+      accepted.has(entry) ||
+      (entry.active !== undefined &&
+        rows.some((row) => row.ref.cacheKey === entry.ref.cacheKey));
+    this.install(accepted, covered ? undefined : entry);
     if (target) {
       const current = this.cache.get(target);
       const item = current && accepted.get(current);
@@ -255,7 +248,6 @@ export class Runtime {
     entry: Entry,
     signal: AbortSignal,
     load: Load,
-    generation: number,
   ): Promise<ReadResult> {
     const { ref, binding, staged } = entry;
     if (staged?.cached) {
@@ -281,29 +273,17 @@ export class Runtime {
       scopeSignal: this.signal,
     });
     signal.throwIfAborted();
-    if (entry.generation !== generation) {
-      return { data: undefined };
-    }
     entry.accepted = this.revisions.acceptRead(row, entry.accepted);
     return entry.accepted;
   }
 
-  prepare(ref: ResourceRef, rendering = false): Read {
-    const entry = this.entry(ref);
-    if (rendering) {
-      this.cache.render(entry);
-    }
-    const previous = entry.cached ?? entry.active;
-    if (previous) {
-      return previous;
-    }
-    const evaluateGeneration = async () => {
+  private async resolveRead(entry: Entry, read: Read): Promise<ReadResult> {
+    try {
       for (;;) {
         this.signal.throwIfAborted();
         if (entry.cached) {
-          return entry.cached.promise;
+          break;
         }
-        const generation = entry.generation;
         const used = new Set<Entry>();
         const controller = new AbortController();
         const load: Load = async (childRef) => {
@@ -311,7 +291,9 @@ export class Runtime {
           const child = this.entry(childRef);
           entry.link(child);
           used.add(child);
-          return (await this.prepare(childRef).promise).data;
+          const { data } = await this.prepare(childRef).promise;
+          controller.signal.throwIfAborted();
+          return data;
         };
         try {
           const interrupted = new Promise<void>((resolve) => {
@@ -321,11 +303,11 @@ export class Runtime {
             };
           });
           const value = await Promise.race([
-            this.evaluate(entry, controller.signal, load, generation),
+            this.evaluate(entry, controller.signal, load),
             interrupted,
           ]);
           this.signal.throwIfAborted();
-          if (!value || generation !== entry.generation) {
+          if (!value || controller.signal.aborted) {
             continue;
           }
           entry.retainDependencies(used, (child) => {
@@ -337,7 +319,7 @@ export class Runtime {
           if (error instanceof ScopeUnavailableError) {
             this.dispose(error);
           }
-          if (generation !== entry.generation && !this.signal.aborted) {
+          if (controller.signal.aborted && !this.signal.aborted) {
             continue;
           }
           entry.failed = true;
@@ -345,15 +327,27 @@ export class Runtime {
           throw error;
         }
       }
-    };
-    const promise = Promise.resolve()
-      .then(evaluateGeneration)
-      .finally(() => {
-        entry.staged = undefined;
-        entry.wake = undefined;
-        entry.active = undefined;
-        this.cache.release(entry);
-      });
+    } finally {
+      // Retire the attempt in the same turn that caches its result.
+      // A later invalidation must never expose a settled read as active.
+      entry.staged = undefined;
+      entry.wake = undefined;
+      entry.active = undefined;
+      this.cache.release(entry);
+    }
+    return entry.cached.promise;
+  }
+
+  prepare(ref: ResourceRef, rendering = false): Read {
+    const entry = this.entry(ref);
+    if (rendering) {
+      this.cache.render(entry);
+    }
+    const previous = entry.cached ?? entry.active;
+    if (previous) {
+      return previous;
+    }
+    const promise = Promise.resolve().then(() => this.resolveRead(entry, read));
     const read: Read = { ref, promise };
     entry.active = read;
     void promise.catch(() => {});
